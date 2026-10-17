@@ -1,0 +1,448 @@
+package io.github.Is.Dirbas
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+@Composable
+fun ListsTabScreen(
+    selectedListId: Int?,
+    onSelectList: (Int?) -> Unit,
+    onListDeleted: (Int) -> Unit
+) {
+    var openedListId by remember { mutableStateOf<Int?>(null) }
+    var probabilityListId by remember { mutableStateOf<Int?>(null) }
+    var showCatalog by remember { mutableStateOf(false) } // Для каталога
+
+    val openedList = openedListId?.let { WordListRepository.getById(it) }
+    val probabilityList = probabilityListId?.let { WordListRepository.getById(it) }
+
+    when {
+        showCatalog -> CatalogScreen(onBack = { showCatalog = false })
+
+        probabilityList != null -> ProbabilitySettingsScreen(
+            list = probabilityList,
+            onBack = { probabilityListId = null }
+        )
+        openedList != null -> WordDetailScreen(
+            list = openedList,
+            onBack = { openedListId = null },
+            onDeleted = {
+                val id = openedList.id
+                WordListRepository.lists.remove(openedList)
+                WordListRepository.save()
+                openedListId = null
+                onListDeleted(id)
+            }
+        )
+        else -> ListsOverview(
+            selectedListId = selectedListId,
+            onToggleSelect = onSelectList,
+            onOpen = { openedListId = it },
+            onOpenProbability = { probabilityListId = it },
+            onOpenCatalog = { showCatalog = true }
+        )
+    }
+}
+
+@Composable
+fun ListsOverview(
+    selectedListId: Int?,
+    onToggleSelect: (Int?) -> Unit,
+    onOpen: (Int) -> Unit,
+    onOpenProbability: (Int) -> Unit,
+    onOpenCatalog: () -> Unit
+) {
+    val lists = WordListRepository.lists
+    var showCreateDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val imported = WordListIO.importFromUri(context, uri)
+            if (imported == null || imported.words.isEmpty()) {
+                Toast.makeText(context, "Не удалось прочитать файл", Toast.LENGTH_SHORT).show()
+            } else {
+                val newList = WordList(
+                    id = WordListRepository.nextId(),
+                    name = imported.name.ifBlank { "Импортированный список" },
+                    words = mutableStateListOf<Word>().apply {
+                        addAll(imported.words.map {
+                            Word(
+                                english = it.english,
+                                russian = it.russian,
+                                transcription = it.transcription.orEmpty(),
+                                weight = WEIGHT_START
+                            )
+                        })
+                    }
+                )
+                WordListRepository.lists.add(0, newList)
+                WordListRepository.save()
+                Toast.makeText(context, "Импортировано: ${newList.name}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
+            // Шапка с кнопкой каталога
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Мои списки", fontSize = 28.sp, style = MaterialTheme.typography.headlineMedium)
+                OutlinedButton(onClick = onOpenCatalog) {
+                    Text("Каталог")
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Text("Отметьте список для тренировки, нажмите на карточку — чтобы редактировать слова", fontSize = 12.sp)
+            Spacer(Modifier.height(16.dp))
+
+            if (lists.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Списков пока нет.\nНажмите «+», чтобы создать первый.", fontSize = 15.sp, textAlign = TextAlign.Center)
+                }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 88.dp)) {
+                    itemsIndexed(lists, key = { _, list -> list.id }) { _, list ->
+                        val isSelected = list.id == selectedListId
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable { onOpen(list.id) },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect(if (isSelected) null else list.id) })
+                                Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                    Text(list.name, fontSize = 18.sp)
+                                    Text("Слов: ${list.words.size}", fontSize = 13.sp)
+                                    if (isSelected) Text("✓ выбран для тренировки", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                }
+                                IconButton(onClick = { onOpenProbability(list.id) }) {
+                                    Icon(Icons.Default.Build, contentDescription = "Распределение", tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        FloatingActionButton(onClick = { showCreateDialog = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+            Icon(Icons.Default.Add, contentDescription = "Создать список")
+        }
+    }
+
+    if (showCreateDialog) {
+        CreateListDialog(
+            onCreate = { name ->
+                val newList = WordList(id = WordListRepository.nextId(), name = name.trim())
+                WordListRepository.lists.add(0, newList)
+                WordListRepository.save()
+                showCreateDialog = false
+            },
+            onImportClick = {
+                showCreateDialog = false
+                importLauncher.launch(arrayOf("application/json"))
+            },
+            onDismiss = { showCreateDialog = false }
+        )
+    }
+}
+
+@Composable
+fun WordDetailScreen(
+    list: WordList,
+    onBack: () -> Unit,
+    onDeleted: () -> Unit
+) {
+    BackHandler { onBack() }
+
+    var name by remember { mutableStateOf(list.name) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var editingWord by remember { mutableStateOf<Word?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val ok = WordListIO.exportToUri(context, list, uri)
+            Toast.makeText(context, if (ok) "Список сохранён" else "Не удалось сохранить", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад") }
+                Text("Слова списка", fontSize = 22.sp)
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it; list.name = it; WordListRepository.save() },
+                label = { Text("Название списка") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(12.dp))
+            Text("Слова: ${list.words.size} / $MAX_WORDS_PER_LIST", fontSize = 16.sp)
+            Spacer(Modifier.height(6.dp))
+
+            // Здесь мы больше НЕ ИСПОЛЬЗУЕМ refreshKey. SnapshotStateList сам обновит UI.
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(bottom = 88.dp)
+            ) {
+                itemsIndexed(list.words) { index, word ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable { editingWord = word },
+                        colors = CardDefaults.cardColors(containerColor = wordStatusContainerColor(word.weight))
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val transcriptionPart = if (!word.transcription.isNullOrBlank()) " [${word.transcription}]" else ""
+                            Text(
+                                text = "${index + 1}. ${word.english}$transcriptionPart — ${word.russian}",
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = {
+                                list.words.removeAt(index)
+                                WordListRepository.save()
+                            }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Удалить")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val safeName = list.name.ifBlank { "word_list" }.replace(Regex("[^A-Za-z0-9_\\-]"), "_")
+                        exportLauncher.launch("$safeName.json")
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Экспорт") }
+
+                OutlinedButton(
+                    onClick = { showDeleteConfirm = true },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.weight(1f)
+                ) { Text("Удалить список") }
+            }
+        }
+
+        FloatingActionButton(onClick = { showAddDialog = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+            Icon(Icons.Default.Add, contentDescription = "Добавить слово")
+        }
+    }
+
+    if (showAddDialog) {
+        WordFormDialog(
+            title = "Новое слово",
+            confirmLabel = "Добавить",
+            initialEnglish = "", initialTranscription = "", initialRussian = "",
+            onConfirm = { english, transcription, russian ->
+                if (list.words.size < MAX_WORDS_PER_LIST) {
+                    list.words.add(0, Word(english.trim(), russian.trim(), transcription.trim()))
+                    WordListRepository.save()
+                }
+                showAddDialog = false
+            },
+            onDismiss = { showAddDialog = false }
+        )
+    }
+
+    editingWord?.let { current ->
+        WordFormDialog(
+            title = "Редактировать слово",
+            confirmLabel = "Сохранить",
+            initialEnglish = current.english,
+            initialTranscription = current.transcription.orEmpty(),
+            initialRussian = current.russian,
+            onConfirm = { english, transcription, russian ->
+                val idx = list.words.indexOfFirst { it === current }
+                if (idx >= 0) {
+                    list.words[idx] = current.copy(english = english.trim(), russian = russian.trim(), transcription = transcription.trim())
+                    WordListRepository.save()
+                }
+                editingWord = null
+            },
+            onDismiss = { editingWord = null }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Удалить список?") },
+            text = { Text("«${list.name}» и все ${list.words.size} слов будут удалены. Это действие нельзя отменить.") },
+            confirmButton = {
+                TextButton(onClick = { showDeleteConfirm = false; onDeleted() }) {
+                    Text("Удалить", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Отмена") } }
+        )
+    }
+}
+
+@Composable
+private fun WordFormDialog(
+    title: String,
+    confirmLabel: String,
+    initialEnglish: String,
+    initialTranscription: String,
+    initialRussian: String,
+    onConfirm: (english: String, transcription: String, russian: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var english by remember { mutableStateOf(initialEnglish) }
+    var transcription by remember { mutableStateOf(initialTranscription) }
+    var russian by remember { mutableStateOf(initialRussian) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(value = english, onValueChange = { english = it }, label = { Text("English") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = transcription, onValueChange = { transcription = it }, label = { Text("Транскрипция (не обязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = russian, onValueChange = { russian = it }, label = { Text("Перевод") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(english, transcription, russian) }, enabled = english.isNotBlank() && russian.isNotBlank()) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+}
+
+@Composable
+fun ProbabilitySettingsScreen(list: WordList, onBack: () -> Unit) {
+    BackHandler { onBack() }
+    // Для настроек вероятностей оставляем локальный стейт, чтобы обновлялся RadioButton
+    var currentMode by remember { mutableStateOf(list.distributionMode) }
+
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад") }
+            Text("Распределение", fontSize = 22.sp)
+        }
+
+        Text("Определяет, насколько часто слова выпадают при тренировке", fontSize = 13.sp)
+        Spacer(Modifier.height(16.dp))
+
+        ModeOption(
+            title = "Куча", description = "Все слова выпадают с одинаковой вероятностью.",
+            selected = currentMode == DistributionMode.PILE,
+            onClick = { currentMode = DistributionMode.PILE; list.distributionMode = currentMode; WordListRepository.save() }
+        )
+        Spacer(Modifier.height(10.dp))
+        ModeOption(
+            title = "Прогрессивная", description = "Недавно добавленные слова выпадают чаще.",
+            selected = currentMode == DistributionMode.PROGRESSIVE,
+            onClick = { currentMode = DistributionMode.PROGRESSIVE; list.distributionMode = currentMode; WordListRepository.save() }
+        )
+        Spacer(Modifier.height(10.dp))
+        ModeOption(
+            title = "Динамическая", description = "Вес слова меняется по результатам ответов:\nУгаданные слова выпадают реже",
+            selected = currentMode == DistributionMode.ADAPTIVE,
+            onClick = { currentMode = DistributionMode.ADAPTIVE; list.distributionMode = currentMode; WordListRepository.save() }
+        )
+
+        Spacer(Modifier.height(24.dp))
+        Text("Всего слов: ${list.words.size}", fontSize = 13.sp)
+
+        if (currentMode == DistributionMode.ADAPTIVE) {
+            Spacer(Modifier.height(16.dp))
+            OutlinedButton(
+                onClick = {
+                    list.words.forEach { it.weight = WEIGHT_START }
+                    WordListRepository.save()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Сбросить все веса") }
+        }
+    }
+}
+
+@Composable
+private fun ModeOption(title: String, description: String, selected: Boolean, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable { onClick() },
+        colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.Top) {
+            RadioButton(selected = selected, onClick = onClick)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 17.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(description, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateListDialog(onCreate: (String) -> Unit, onImportClick: () -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Новый список") },
+        text = {
+            Column {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+                Text("или", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onImportClick, modifier = Modifier.fillMaxWidth()) {
+                    Text("Импортировать из файла")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onCreate(name) }, enabled = name.isNotBlank()) { Text("Создать") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+}
