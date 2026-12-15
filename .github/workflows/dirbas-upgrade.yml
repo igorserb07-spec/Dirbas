@@ -33,7 +33,6 @@ jobs:
           echo "$sdk/platform-tools" >> "$GITHUB_PATH"
           "$manager" --install 'platform-tools' 'emulator' 'platforms;android-37.0' 'build-tools;36.0.0' 'system-images;android-37.0;google_apis_playstore;x86_64'
           echo no | "${manager%/*}/avdmanager" create avd --name DirbasUpgrade -k 'system-images;android-37.0;google_apis_playstore;x86_64'
-          nohup "$sdk/emulator/emulator" -avd DirbasUpgrade -port 5568 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/dirbas-emulator.log" 2>&1 &
       - name: Build old and new APKs with the same debug key
         run: |
           git worktree add --detach "$RUNNER_TEMP/dirbas-v1" v1
@@ -43,7 +42,23 @@ jobs:
         run: |
           a() { adb -s emulator-5568 "$@"; }
           pkg=io.github.Is.Dirbas
-          timeout 120 adb -s emulator-5568 wait-for-device
+          adb start-server
+          emu="$ANDROID_HOME/emulator/emulator"
+          "$emu" -accel-check
+          "$emu" -avd DirbasUpgrade -port 5568 -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on -memory 3072 -cores 2 > "$RUNNER_TEMP/dirbas-emulator.log" 2>&1 &
+          emu_pid=$!
+          diagnostics() {
+            adb devices -l || true
+            tail -120 "$RUNNER_TEMP/dirbas-emulator.log" || true
+            kill "$emu_pid" 2>/dev/null || true
+          }
+          trap diagnostics EXIT
+          for i in $(seq 1 90); do
+            kill -0 "$emu_pid" || { echo 'Emulator exited before connecting to ADB'; exit 1; }
+            [ "$(a get-state 2>/dev/null)" = device ] && break
+            sleep 2
+          done
+          test "$(a get-state 2>/dev/null)" = device
           for i in $(seq 1 60); do
             [ "$(a shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break
             sleep 3
