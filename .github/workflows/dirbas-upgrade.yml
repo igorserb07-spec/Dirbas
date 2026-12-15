@@ -32,7 +32,6 @@ jobs:
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "$sdk/platform-tools" >> "$GITHUB_PATH"
           "$manager" --install 'platform-tools' 'emulator' 'platforms;android-37.0' 'build-tools;36.0.0' 'system-images;android-37.0;google_apis_playstore;x86_64'
-          echo no | "${manager%/*}/avdmanager" create avd --name DirbasUpgrade -k 'system-images;android-37.0;google_apis_playstore;x86_64'
       - name: Build old and new APKs with the same debug key
         run: |
           git worktree add --detach "$RUNNER_TEMP/dirbas-v1" v1
@@ -43,7 +42,14 @@ jobs:
           a() { adb -s emulator-5568 "$@"; }
           pkg=io.github.Is.Dirbas
           adb start-server
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/dirbas-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          manager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name avdmanager -print -quit)
+          test -n "$manager"
+          printf '%s\n' no | "$manager" create avd --name DirbasUpgrade --path "$ANDROID_AVD_HOME/DirbasUpgrade.avd" -k 'system-images;android-37.0;google_apis_playstore;x86_64'
+          test -f "$ANDROID_AVD_HOME/DirbasUpgrade.ini"
           emu="$ANDROID_HOME/emulator/emulator"
+          "$emu" -list-avds | grep -Fx DirbasUpgrade
           "$emu" -accel-check
           "$emu" -avd DirbasUpgrade -port 5568 -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on -memory 3072 -cores 2 > "$RUNNER_TEMP/dirbas-emulator.log" 2>&1 &
           emu_pid=$!
