@@ -24,7 +24,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 
 /**
  * Единственная [ComponentActivity] приложения.
@@ -82,10 +84,17 @@ class MainActivity : ComponentActivity() {
     // Флаг автоматического перехода к следующему слову после ответа.
         var autoAdvance by remember { mutableStateOf(AppSettings.autoAdvance) }
         var reverseMode by remember { mutableStateOf(AppSettings.reverseMode) }
+        var audioDictation by remember { mutableStateOf(AppSettings.audioDictation) }
 
         MaterialTheme(
             colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()
         ) {
+            val storageError = WordListRepository.storageError
+            if (storageError != null) {
+                DataRecoveryScreen(storageError)
+                return@MaterialTheme
+            }
+
             Scaffold(
                 // Нижняя панель навигации по трём основным разделам приложения.
                 bottomBar = {
@@ -122,6 +131,11 @@ class MainActivity : ComponentActivity() {
                         0 -> TrainingTabScreen(
                             selectedListId = selectedListId,
                             autoAdvance = autoAdvance,
+                            audioDictation = audioDictation,
+                            onAudioDictationChange = {
+                                audioDictation = it
+                                AppSettings.audioDictation = it
+                            },
                             reverseMode = reverseMode,
                             onReverseModeChange = {
                                 reverseMode = it

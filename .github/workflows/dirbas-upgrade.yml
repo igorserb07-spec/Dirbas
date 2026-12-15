@@ -1,0 +1,103 @@
+name: Dirbas upgrade smoke
+
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - '.github/workflows/dirbas-upgrade.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Prepare Android SDK and emulator
+        run: |
+          sudo chmod a+rw /dev/kvm
+          sdkmanager --install 'platform-tools' 'emulator' 'platforms;android-37.0' 'build-tools;36.0.0' 'system-images;android-37.0;google_apis_playstore;x86_64'
+          echo no | avdmanager create avd --name DirbasUpgrade -k 'system-images;android-37.0;google_apis_playstore;x86_64'
+          nohup "$ANDROID_HOME/emulator/emulator" -avd DirbasUpgrade -port 5568 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/dirbas-emulator.log" 2>&1 &
+      - name: Build old and new APKs with the same debug key
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/dirbas-v1" v1
+          (cd "$RUNNER_TEMP/dirbas-v1" && bash gradlew --no-daemon :app:assembleDebug)
+          bash gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify that an in-place install keeps v1 data
+        run: |
+          a() { adb -s emulator-5568 "$@"; }
+          pkg=io.github.Is.Dirbas
+          timeout 120 adb -s emulator-5568 wait-for-device
+          for i in $(seq 1 60); do
+            [ "$(a shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break
+            sleep 3
+          done
+          test "$(a shell getprop sys.boot_completed | tr -d '\r')" = 1
+          old="$RUNNER_TEMP/dirbas-v1/app/build/outputs/apk/debug/app-debug.apk"
+          new=app/build/outputs/apk/debug/app-debug.apk
+          a install "$old"
+          a shell input keyevent 82
+          a shell am start -W -n "$pkg/.MainActivity"
+          a shell am force-stop "$pkg"
+          cat > "$RUNNER_TEMP/legacy.json" <<'JSON'
+          [{"id":11,"name":"Legacy Migration","distributionMode":"ADAPTIVE","words":[{"english":"thistle","russian":"чертополох","weight":0.37},{"english":"nest","russian":"гнездо","transcription":"nest","weight":2.5}]},{"id":12,"name":"Empty List","distributionMode":"PILE","words":[]}]
+          JSON
+          a shell -T "run-as $pkg sh -c 'mkdir -p files; cat > files/word_lists.json'" < "$RUNNER_TEMP/legacy.json"
+          a install -r "$new"
+          a shell am start -W -n "$pkg/.MainActivity"
+          a exec-out run-as "$pkg" cat files/word_lists.json | cmp "$RUNNER_TEMP/legacy.json" -
+          cat > "$RUNNER_TEMP/ui.py" <<'PY'
+          import re, subprocess, sys, time
+          import xml.etree.ElementTree as ET
+          adb = ["adb", "-s", "emulator-5568"]
+          for attempt in range(8):
+              try:
+                  subprocess.run(adb+["shell","uiautomator","dump","/sdcard/dirbas-smoke.xml"],check=True,timeout=35)
+                  data=subprocess.check_output(adb+["exec-out","cat","/sdcard/dirbas-smoke.xml"],timeout=15)
+                  for node in ET.fromstring(data).iter("node"):
+                      if sys.argv[2] in (node.get("text"), node.get("content-desc")):
+                          if sys.argv[1] == "tap":
+                              x1,y1,x2,y2=map(int,re.findall(r"\d+",node.get("bounds")))
+                              subprocess.run(adb+["shell","input","tap",str((x1+x2)//2),str((y1+y2)//2)],check=True)
+                          sys.exit(0)
+              except (ET.ParseError, subprocess.SubprocessError):
+                  pass
+              time.sleep(2)
+          raise SystemExit("UI element not found: "+sys.argv[2])
+          PY
+          py() { python3 "$RUNNER_TEMP/ui.py" "$@"; }
+          py tap 'Списки'
+          py assert 'Legacy Migration'
+          py assert 'Empty List'
+          py tap 'Распределение'
+          py tap 'Куча'
+          a exec-out run-as "$pkg" cat files/word_lists.json.legacy.bak | cmp "$RUNNER_TEMP/legacy.json" -
+          a exec-out run-as "$pkg" cat files/word_lists.json > "$RUNNER_TEMP/migrated.json"
+          python3 - "$RUNNER_TEMP/migrated.json" <<'PY'
+          import json,sys
+          with open(sys.argv[1], encoding="utf-8") as f: state=json.load(f)
+          assert state["schemaVersion"]==1
+          lists={x["id"]:x for x in state["lists"]}
+          assert set(lists)=={11,12}
+          assert lists[11]["distributionMode"]=="PILE"
+          assert lists[12]["words"]==[]
+          words=lists[11]["words"]
+          assert words[0]["russian"]=="чертополох" and words[0]["weight"]==0.37
+          assert words[1]["weight"]==2.5 and words[1]["transcription"]=="nest"
+          PY
+          a shell am force-stop "$pkg"
+          a shell am start -W -n "$pkg/.MainActivity"
+          py tap 'Списки'
+          py assert 'Legacy Migration'
+          a exec-out run-as "$pkg" cat files/word_lists.json | cmp "$RUNNER_TEMP/migrated.json" -

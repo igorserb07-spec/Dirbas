@@ -81,7 +81,9 @@ fun CatalogScreen(onBack: () -> Unit) {
                                     name = course.title,
                                     words = mutableStateListOf<Word>().apply {
                                         addAll(course.words.map { it.copy() })
-                                    }
+                                    },
+                                    sourceLang = course.sourceLang,
+                                    targetLang = course.targetLang
                                 )
                                 WordListRepository.lists.add(0, newList)
                                 WordListRepository.save()

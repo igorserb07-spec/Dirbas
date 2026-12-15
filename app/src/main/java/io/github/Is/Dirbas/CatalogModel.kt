@@ -7,5 +7,7 @@ data class CatalogCourse(
     val title: String,
     val author: String,
     val description: String,
-    val words: List<Word>
+    val words: List<Word>,
+    val sourceLang: String = "en",
+    val targetLang: String = "ru"
 )
