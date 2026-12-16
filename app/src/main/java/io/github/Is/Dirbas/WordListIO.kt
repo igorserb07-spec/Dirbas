@@ -23,18 +23,20 @@ object WordListIO {
     private val gson: Gson = GsonBuilder().setPrettyPrinting().create()
 
     fun exportToUri(context: Context, list: WordList, uri: Uri): Boolean = try {
-        val portable = PortableWordList(
-            name = list.name,
-            words = list.words.map {
-                PortableWord(it.source, it.translation, it.transcription)
-            },
-            sourceLang = list.sourceLang,
-            targetLang = list.targetLang
-        )
-        context.contentResolver.openOutputStream(uri)?.use { stream ->
-            stream.write(gson.toJson(portable).toByteArray(Charsets.UTF_8))
-            true
-        } ?: false
+        val view = androidx.compose.runtime.snapshots.Snapshot.takeSnapshot()
+        val portable = try {
+            view.enter {
+                PortableWordList(
+                    list.name,
+                    list.words.map { PortableWord(it.source, it.translation, it.transcription) },
+                    list.sourceLang,
+                    list.targetLang
+                )
+            }
+        } finally { view.dispose() }
+        val bytes = gson.toJson(portable).encodeToByteArray(throwOnInvalidSequence = true)
+        val resolver = context.contentResolver
+        writeVerified(bytes, { resolver.openOutputStream(uri, "wt") }, { resolver.openInputStream(uri) })
     } catch (e: Exception) {
         e.printStackTrace(); false
     }
