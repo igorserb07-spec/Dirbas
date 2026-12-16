@@ -80,24 +80,7 @@ internal object WordListCodec {
         return StoredLists(version, lists)
     }
 
-    fun decodePortable(text: String): PortableWordList {
-        val root = requireNotNull(gson.fromJson(text, JsonElement::class.java)).asJsonObject
-        val words = root.required("words").asJsonArray
-        require(words.size() <= MAX_WORDS_PER_LIST) { "Too many words" }
-        return PortableWordList(
-            name = root.required("name").string(),
-            words = words.map { element ->
-                val word = element.asJsonObject
-                PortableWord(
-                    source = word.alias("english", "source"),
-                    translation = word.alias("russian", "translation"),
-                    transcription = word.optional("transcription")?.string().orEmpty()
-                )
-            },
-            sourceLang = root.optional("sourceLang")?.string() ?: "en",
-            targetLang = root.optional("targetLang")?.string() ?: "ru"
-        )
-    }
+    fun decodePortable(text: String): PortableWordList = parsePortable(text)
 
     fun encode(lists: List<StoredList>): String = gson.toJson(StoredLists(VERSION, lists))
 

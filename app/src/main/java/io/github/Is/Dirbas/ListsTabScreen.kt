@@ -1,6 +1,9 @@
 package io.github.Is.Dirbas
 
 import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -77,33 +80,36 @@ fun ListsOverview(
     val lists = WordListRepository.lists
     var showCreateDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val imported = WordListIO.importFromUri(context, uri)
-            if (imported == null || imported.words.isEmpty()) {
-                Toast.makeText(context, "Не удалось прочитать файл", Toast.LENGTH_SHORT).show()
-            } else {
-                val newList = WordList(
-                    id = WordListRepository.nextId(),
-                    name = imported.name.ifBlank { "Импортированный список" },
-                    words = mutableStateListOf<Word>().apply {
-                        addAll(imported.words.map {
-                            Word(
-                                source = it.source,
-                                translation  = it.translation,
-                                transcription = it.transcription.orEmpty(),
-                                weight = WEIGHT_START
-                            )
-                        })
-                    },
-                    sourceLang = imported.sourceLang,
-                    targetLang = imported.targetLang
-                )
-                WordListRepository.lists.add(0, newList)
-                WordListRepository.save()
-                Toast.makeText(context, "Импортировано: ${newList.name}", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val imported = withContext(Dispatchers.IO) { WordListIO.importFromUri(context, uri) }
+                if (imported == null || imported.words.isEmpty()) {
+                    Toast.makeText(context, "Проверьте JSON, название и пары слов. Допустимо 1–20 000 слов, до 8 МиБ.", Toast.LENGTH_LONG).show()
+                } else {
+                    val newList = WordList(
+                        id = WordListRepository.nextId(),
+                        name = imported.name.ifBlank { "Импортированный список" },
+                        words = mutableStateListOf<Word>().apply {
+                            addAll(imported.words.map {
+                                Word(
+                                    source = it.source,
+                                    translation  = it.translation,
+                                    transcription = it.transcription.orEmpty(),
+                                    weight = WEIGHT_START
+                                )
+                            })
+                        },
+                        sourceLang = imported.sourceLang,
+                        targetLang = imported.targetLang
+                    )
+                    WordListRepository.lists.add(0, newList)
+                    WordListRepository.save()
+                    Toast.makeText(context, "Импортировано: ${newList.name}", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -198,12 +204,15 @@ fun WordDetailScreen(
     var editingWord by remember { mutableStateOf<Word?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
-            val ok = WordListIO.exportToUri(context, list, uri)
-            Toast.makeText(context, if (ok) "Список сохранён" else "Не удалось сохранить", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { WordListIO.exportToUri(context, list, uri) }
+                Toast.makeText(context, if (ok) "Список сохранён" else "Не удалось сохранить", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

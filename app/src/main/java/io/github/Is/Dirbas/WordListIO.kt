@@ -40,11 +40,7 @@ object WordListIO {
     }
 
     fun importFromUri(context: Context, uri: Uri): PortableWordList? = try {
-        val json = context.contentResolver.openInputStream(uri)?.use {
-            it.readBytes().toString(Charsets.UTF_8)
-        }
-        if (json.isNullOrBlank()) null
-        else WordListCodec.decodePortable(json)
+        context.contentResolver.openInputStream(uri)?.use { it.readPortable() }
     } catch (e: Exception) {
         e.printStackTrace(); null
     }
