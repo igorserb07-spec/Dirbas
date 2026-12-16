@@ -93,7 +93,7 @@ internal object DirbasBackups {
     }
 
     fun read(context: Context, uri: Uri): List<StoredList> =
-        WordListCodec.decode(readBytes(context, uri).toString(Charsets.UTF_8)).lists
+        WordListCodec.decode(readBytes(context, uri).decodeToString(throwOnInvalidSequence = true)).lists
 
     fun write(context: Context, uri: Uri, snapshot: List<StoredList>) {
         val bytes = WordListCodec.encode(snapshot).toByteArray(Charsets.UTF_8)

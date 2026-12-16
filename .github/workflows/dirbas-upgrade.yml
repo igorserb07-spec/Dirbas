@@ -110,6 +110,11 @@ jobs:
           py assert 'Empty List'
           py tap 'Распределение'
           py tap 'Куча'
+          # Persistence runs on IO. Wait for the atomic rename before inspecting both files.
+          for attempt in $(seq 1 50); do
+            if a exec-out run-as "$pkg" cat files/word_lists.json | grep -q '"schemaVersion"'; then break; fi
+            sleep 0.2
+          done
           a exec-out run-as "$pkg" cat files/word_lists.json.legacy.bak | cmp "$RUNNER_TEMP/legacy.json" -
           a exec-out run-as "$pkg" cat files/word_lists.json > "$RUNNER_TEMP/migrated.json"
           python3 - "$RUNNER_TEMP/migrated.json" <<'PY'

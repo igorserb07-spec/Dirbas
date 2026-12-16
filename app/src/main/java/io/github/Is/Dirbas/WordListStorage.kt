@@ -4,6 +4,8 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import java.io.File
 import java.io.IOException
 
@@ -31,7 +33,30 @@ internal object WordListCodec {
     private val gson = GsonBuilder().setStrictness(Strictness.STRICT).create()
     private val modes = setOf("PILE", "PROGRESSIVE", "ADAPTIVE", "ONE_TIME")
 
+    // Gson's tree adapter silently keeps only the last occurrence of a key.
+    private fun validateKeys(reader: JsonReader, depth: Int = 0) {
+        require(depth <= 8)
+        when (reader.peek()) {
+            JsonToken.BEGIN_ARRAY -> {
+                reader.beginArray()
+                while (reader.hasNext()) validateKeys(reader, depth + 1)
+                reader.endArray()
+            }
+            JsonToken.BEGIN_OBJECT -> {
+                reader.beginObject()
+                val keys = hashSetOf<String>()
+                while (reader.hasNext()) {
+                    require(keys.add(reader.nextName())) { "Duplicate JSON field" }
+                    validateKeys(reader, depth + 1)
+                }
+                reader.endObject()
+            }
+            else -> reader.skipValue()
+        }
+    }
+
     fun decode(text: String): StoredLists {
+        validateKeys(gson.newJsonReader(text.reader()))
         val root = requireNotNull(gson.fromJson(text, JsonElement::class.java))
         val version: Int
         val rows: JsonElement
@@ -133,7 +158,7 @@ internal class WordListStorage(
         val result = if (file.exists() || legacyBackup.exists() || previousBackup.exists()) {
             // A backup without a primary is not a first launch.
             val bytes = file.readBytes()
-            val snapshot = WordListCodec.decode(bytes.toString(Charsets.UTF_8))
+            val snapshot = WordListCodec.decode(bytes.decodeToString(throwOnInvalidSequence = true))
             lastValid = bytes
             if (snapshot.schemaVersion == 0) legacySource = bytes
             snapshot.lists
@@ -149,7 +174,7 @@ internal class WordListStorage(
     fun latestBackup(): List<StoredList>? =
         sequenceOf(previousBackup, legacyBackup).filter { it.isFile }
             .firstNotNullOfOrNull { backup ->
-                runCatching { WordListCodec.decode(backup.readText()).lists }.getOrNull()
+                runCatching { WordListCodec.decode(backup.readBytes().decodeToString(throwOnInvalidSequence = true)).lists }.getOrNull()
             }
 
     fun save(lists: List<StoredList>) {
@@ -160,7 +185,7 @@ internal class WordListStorage(
     /** Explicit recovery only. Preserve unreadable data before replacing it. */
     fun restore(incoming: List<StoredList>): List<StoredList> {
         val merged = mergeRestoredLists(if (loaded) lastValid?.let {
-            WordListCodec.decode(it.toString(Charsets.UTF_8)).lists
+            WordListCodec.decode(it.decodeToString(throwOnInvalidSequence = true)).lists
         }.orEmpty() else emptyList(), incoming)
         if (!loaded && file.exists()) {
             val original = file.readBytes()
@@ -175,7 +200,7 @@ internal class WordListStorage(
     private fun saveValidated(lists: List<StoredList>) {
         val text = WordListCodec.encode(lists)
         WordListCodec.decode(text)
-        val bytes = text.toByteArray(Charsets.UTF_8)
+        val bytes = text.encodeToByteArray(throwOnInvalidSequence = true)
         if (lastValid?.contentEquals(bytes) == true && file.isFile) return
         legacySource?.let { source ->
             if (!legacyBackup.exists()) writeAtomically(legacyBackup, source)

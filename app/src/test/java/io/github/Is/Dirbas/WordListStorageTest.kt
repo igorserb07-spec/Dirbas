@@ -127,4 +127,17 @@ class WordListStorageTest {
         assertFalse(file.exists())
         assertEquals(legacy, backup.readText())
     }
+
+    @Test fun invalidUtf8AndDuplicateVersionCannotBeSilentlyRewritten() {
+        val file = folder.newFile()
+        val invalid = legacy.toByteArray().apply { this[indexOf('a'.code.toByte())] = 0xff.toByte() }
+        val duplicate = """{"schemaVersion":2,"schemaVersion":1,"lists":[]}""".toByteArray()
+        for (original in listOf(invalid, duplicate)) {
+            file.writeBytes(original)
+            val storage = WordListStorage(file)
+            assertThrows(Exception::class.java) { storage.load() }
+            assertThrows(IllegalStateException::class.java) { storage.save(emptyList()) }
+            assertArrayEquals(original, file.readBytes())
+        }
+    }
 }
