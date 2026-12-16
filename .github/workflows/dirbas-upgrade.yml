@@ -14,7 +14,7 @@ permissions:
 jobs:
   upgrade:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,12 +31,31 @@ jobs:
           test -n "$manager"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "$sdk/platform-tools" >> "$GITHUB_PATH"
-          "$manager" --install 'platform-tools' 'emulator' 'platforms;android-37.0' 'build-tools;36.0.0' 'system-images;android-35;google_apis;x86_64'
+          packages=('platforms;android-37.0' 'build-tools;36.0.0' 'system-images;android-35;google_apis;x86_64')
+          if [ ! -x "$sdk/platform-tools/adb" ]; then packages+=('platform-tools'); fi
+          if ! "$sdk/emulator/emulator" -version; then packages+=('emulator'); fi
+          for delay in 10 25 0; do
+            if "$manager" --install "${packages[@]}"; then break; fi
+            if [ "$delay" -eq 0 ]; then exit 1; fi
+            echo "Android SDK download failed; retrying in ${delay}s"
+            sleep "$delay"
+          done
+          test -x "$sdk/emulator/emulator"
+          test -x "$sdk/platform-tools/adb"
       - name: Build old and new APKs with the same debug key
         run: |
           git worktree add --detach "$RUNNER_TEMP/dirbas-v1" v1
-          (cd "$RUNNER_TEMP/dirbas-v1" && bash gradlew --no-daemon :app:assembleDebug)
-          bash gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          build_with_retry() {
+            local delay
+            for delay in 10 25 0; do
+              if bash gradlew --no-daemon --stacktrace "$@"; then return 0; fi
+              if [ "$delay" -eq 0 ]; then return 1; fi
+              echo "Gradle build failed; retrying in ${delay}s"
+              sleep "$delay"
+            done
+          }
+          (cd "$RUNNER_TEMP/dirbas-v1" && build_with_retry :app:assembleDebug)
+          build_with_retry :app:testDebugUnitTest :app:assembleDebug
       - name: Verify that an in-place install keeps v1 data
         run: |
           a() { adb -s emulator-5568 "$@"; }
@@ -110,6 +129,11 @@ jobs:
           py assert 'Empty List'
           py tap 'Распределение'
           py tap 'Куча'
+          # Persistence runs on IO. Wait for the atomic rename before inspecting both files.
+          for attempt in $(seq 1 50); do
+            if a exec-out run-as "$pkg" cat files/word_lists.json | grep -q '"schemaVersion"'; then break; fi
+            sleep 0.2
+          done
           a exec-out run-as "$pkg" cat files/word_lists.json.legacy.bak | cmp "$RUNNER_TEMP/legacy.json" -
           a exec-out run-as "$pkg" cat files/word_lists.json > "$RUNNER_TEMP/migrated.json"
           python3 - "$RUNNER_TEMP/migrated.json" <<'PY'
@@ -129,3 +153,5 @@ jobs:
           py tap 'Списки'
           py assert 'Legacy Migration'
           a exec-out run-as "$pkg" cat files/word_lists.json | cmp "$RUNNER_TEMP/migrated.json" -
+          # Run only after all v1 upgrade and restart checks on this emulator.
+          ANDROID_SERIAL=emulator-5568 bash gradlew --no-daemon :app:connectedDebugAndroidTest

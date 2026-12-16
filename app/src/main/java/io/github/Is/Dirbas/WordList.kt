@@ -1,6 +1,6 @@
 package io.github.Is.Dirbas
 
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import com.google.gson.annotations.SerializedName
 
@@ -15,23 +15,30 @@ enum class DistributionMode {
  * `var weight`, а остальные `val`: вес меняется адаптацией в тренировке,
  * а правка текста идёт через `copy()` - так вес переживает редактирование.
  */
-data class Word(
+class Word(
     @SerializedName("english") val source: String,
     @SerializedName("russian") val translation: String,
     val transcription: String? = "",
-    var weight: Double = 1.0
-)
+    weight: Double = 1.0
+) {
+    var weight by mutableDoubleStateOf(weight)
+        internal set
 
-/**
- * `MutableList` - компромисс: O(1) add/remove, но Compose не наблюдает
- * мутации, поэтому экраны используют ручной `refreshKey`. Альтернатива -
- * `SnapshotStateList`, но это миграция сохранений. Пока оставлено так.
- */
-data class WordList(
+    fun copy(source: String = this.source, translation: String = this.translation,
+             transcription: String? = this.transcription, weight: Double = this.weight) =
+        Word(source, translation, transcription, weight)
+}
+
+class WordList(
     val id: Int,
-    var name: String,
+    name: String,
     val words: SnapshotStateList<Word> = mutableStateListOf(),
-    var distributionMode: DistributionMode = DistributionMode.PILE,
+    distributionMode: DistributionMode = DistributionMode.PILE,
     val sourceLang: String = "en", // Язык слова (вопрос)
     val targetLang: String = "ru"  // Язык перевода (ответ)
-)
+) {
+    var name by mutableStateOf(name)
+        internal set
+    var distributionMode by mutableStateOf(distributionMode)
+        internal set
+}

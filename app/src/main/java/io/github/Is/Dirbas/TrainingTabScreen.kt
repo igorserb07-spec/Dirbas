@@ -1,6 +1,7 @@
 package io.github.Is.Dirbas
 
 import androidx.activity.compose.BackHandler
+import android.os.SystemClock
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -20,7 +21,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 @Composable
-fun TrainingTabScreen(
+internal fun TrainingTabScreen(
+    training: MutableState<TrainingRound?>,
     selectedListId: Int?,
     autoAdvance: Boolean,
     audioDictation: Boolean,
@@ -36,18 +38,18 @@ fun TrainingTabScreen(
         return
     }
 
-    var isTraining by remember(list.id, audioDictation) { mutableStateOf(false) }
+    val session = training.value
     val useDictation = audioDictation && englishIsSource(list.sourceLang, list.targetLang) != null
-    if (isTraining) {
-        TrainingProcess(list, autoAdvance, useDictation, reverseMode, onReverseModeChange) {
-            isTraining = false
+    if (session != null) {
+        TrainingProcess(list, autoAdvance, useDictation, session, onReverseModeChange) {
+            training.value = null
         }
     } else {
         StartTrainingScreen(
             list = list,
             audioDictation = audioDictation,
             onAudioDictationChange = onAudioDictationChange,
-            onStart = { isTraining = true }
+            onStart = { training.value = TrainingRound.start(list, reverseMode) }
         )
     }
 }
@@ -112,37 +114,25 @@ private fun TrainingProcess(
     list: WordList,
     autoAdvance: Boolean,
     audioDictation: Boolean,
-    reverseMode: Boolean,
+    session: TrainingRound,
     onReverseModeChange: (Boolean) -> Unit,
     onStop: () -> Unit
 ) {
     BackHandler(onBack = onStop)
+
+    val reverseMode = session.reverse
+    val round = session.turn
+    val englishInput = session.english
+    val translationInput = session.translation
+    val answerStatus = session.result
+    fun goNext() = session.advance(round, list)
 
     val englishOnSource = englishIsSource(list.sourceLang, list.targetLang) != false
     val speech = rememberEnglishSpeech(
         offlineOnly = audioDictation,
         languageTag = if (audioDictation) "en" else if (reverseMode) list.targetLang else list.sourceLang
     )
-    val oneTime = list.distributionMode == DistributionMode.ONE_TIME
-    val queue = remember {
-        if (oneTime) ArrayDeque(list.words.shuffled()) else ArrayDeque<Word>()
-    }
-    var currentWord by remember {
-        mutableStateOf(if (oneTime) queue.removeFirstOrNull() else pickNextWord(list, null))
-    }
-    // Даже в списке из одного слова новый раунд повторно запускает озвучку.
-    var round by remember { mutableIntStateOf(0) }
-    var englishInput by remember(round, reverseMode) { mutableStateOf("") }
-    var translationInput by remember(round, reverseMode) { mutableStateOf("") }
-    var answerStatus by remember(round, reverseMode) { mutableStateOf<AnswerStatus?>(null) }
-    var dictationGrade by remember(round) { mutableStateOf<DictationGrade?>(null) }
-
-    fun goNext() {
-        currentWord = if (oneTime) queue.removeFirstOrNull() else pickNextWord(list, currentWord)
-        round++
-    }
-
-    val word = currentWord
+    val word = list.words.getOrNull(session.index)
     if (word == null) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -165,12 +155,8 @@ private fun TrainingProcess(
 
     LaunchedEffect(round, answerStatus, autoAdvance) {
         if (!autoAdvance) return@LaunchedEffect
-        val pause = when (answerStatus) {
-            AnswerStatus.CORRECT -> 400L
-            AnswerStatus.TYPO -> 800L
-            else -> return@LaunchedEffect
-        }
-        delay(pause)
+        if (answerStatus != AnswerStatus.CORRECT && answerStatus != AnswerStatus.TYPO) return@LaunchedEffect
+        delay((session.deadline - SystemClock.elapsedRealtime()).coerceIn(0L, 800L))
         goNext()
     }
 
@@ -189,7 +175,7 @@ private fun TrainingProcess(
         ) {
             Text(list.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
             if (!audioDictation) {
-                IconButton(enabled = !graded, onClick = { onReverseModeChange(!reverseMode) }) {
+                IconButton(enabled = !graded, onClick = { if (session.swap(round)) onReverseModeChange(session.reverse) }) {
                     Icon(Icons.Default.SwapHoriz, contentDescription = "Сменить направление")
                 }
             }
@@ -233,7 +219,7 @@ private fun TrainingProcess(
         if (audioDictation) {
             OutlinedTextField(
                 value = englishInput,
-                onValueChange = { englishInput = it },
+                onValueChange = { if (session.result == null && session.turn == round) session.english = it },
                 enabled = inputEnabled,
                 label = { Text("Английское слово") },
                 modifier = Modifier.fillMaxWidth(),
@@ -243,7 +229,7 @@ private fun TrainingProcess(
         }
         OutlinedTextField(
             value = translationInput,
-            onValueChange = { translationInput = it },
+            onValueChange = { if (session.result == null && session.turn == round && session.reverse == reverseMode) session.translation = it },
             enabled = inputEnabled,
             label = { Text(if (reverseMode && !audioDictation) "Слово (оригинал)" else "Перевод") },
             modifier = Modifier.fillMaxWidth(),
@@ -253,17 +239,14 @@ private fun TrainingProcess(
 
         Button(
             onClick = {
-                if (answerStatus == null) {
-                    val status = if (audioDictation) {
-                        val grade = gradeDictation(englishInput, translationInput, english, translation)
-                        dictationGrade = grade
-                        grade.overall
-                    } else {
-                        gradeAnswer(translationInput, expected)
+                if (session.result == null && session.turn == round && session.reverse == reverseMode) {
+                    val grade = if (audioDictation) {
+                        gradeDictation(session.english, session.translation, english, translation)
+                    } else null
+                    val status = grade?.overall ?: gradeAnswer(session.translation, expected)
+                    if (session.submit(round, status, grade, SystemClock.elapsedRealtime())) {
+                        WordListRepository.answer(word, status != AnswerStatus.WRONG)
                     }
-                    adjustWeightOnAnswer(word, status != AnswerStatus.WRONG)
-                    WordListRepository.save()
-                    answerStatus = status
                 }
             },
             enabled = inputEnabled && translationInput.isNotBlank() &&
@@ -271,7 +254,7 @@ private fun TrainingProcess(
             modifier = Modifier.fillMaxWidth()
         ) { Text("Проверить") }
 
-        val grade = dictationGrade
+        val grade = session.grade
         if (audioDictation && grade != null) {
             Text("Английское слово: ${answerFeedback(grade.spelling, english)}")
             Text("Перевод: ${answerFeedback(grade.translation, translation)}")

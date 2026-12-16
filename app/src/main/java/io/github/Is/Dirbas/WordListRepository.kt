@@ -7,12 +7,31 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.File
+import androidx.compose.runtime.snapshots.Snapshot
+import kotlinx.coroutines.*
 
 object WordListRepository {
     private lateinit var storage: WordListStorage
     private var initialized = false
     private lateinit var appContext: Context
-    val lists = mutableStateListOf<WordList>()
+    private val items = mutableStateListOf<WordList>()
+    val lists: List<WordList> get() = items
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val saves = SnapshotWriter(scope, onFailure = { error ->
+        Log.e("Dirbas", "Word lists could not be saved", error)
+        storageError = "Не удалось сохранить последние изменения. Проверьте свободное место и перезапустите Dirbas."
+    }) {
+        val view = Snapshot.takeSnapshot()
+        try {
+            withContext(Dispatchers.IO) {
+                val data = view.enter { snapshot() }
+                storage.save(data)
+                DirbasBackups.enqueue(appContext, data)
+            }
+        } finally { view.dispose() }
+    }
+    var busy by mutableStateOf(true)
+        private set
     var storageError by mutableStateOf<String?>(null)
         private set
 
@@ -20,20 +39,26 @@ object WordListRepository {
         if (initialized) return
         initialized = true
         appContext = context.applicationContext
-        storage = WordListStorage(File(appContext.filesDir, "word_lists.json"))
+        scope.launch { load() }
+    }
+
+    private suspend fun load() {
         try {
-            val saved = storage.load()
+            val saved = withContext(Dispatchers.IO) {
+                storage = WordListStorage(File(appContext.filesDir, "word_lists.json"))
+                storage.load()
+            }
             if (saved == null) {
-                lists.add(WordList(1, "Базовые слова", mutableStateListOf(
+                items.add(WordList(1, "Базовые слова", mutableStateListOf(
                     Word("apple", "яблоко", "ˈæp.əl"),
                     Word("house", "дом", "haʊs"),
                     Word("cat", "кот", "kæt")
                 )))
-                lists.add(WordList(2, "Животные", mutableStateListOf(
+                items.add(WordList(2, "Животные", mutableStateListOf(
                     Word("dog", "собака", "dɒɡ"),
                     Word("bird", "птица", "bɜːd")
                 )))
-                save()
+                saves.changed()
             } else {
                 replaceInMemory(saved)
             }
@@ -41,21 +66,35 @@ object WordListRepository {
             Log.e("Dirbas", "Word lists could not be loaded", e)
             storageError = "Не удалось прочитать списки. Файл не перезаписан. " +
                 "Не очищайте данные приложения. Если файл создан новой версией Dirbas, обновите приложение."
+        } finally {
+            busy = false
         }
     }
 
-    fun save() {
-        if (storageError != null) return
-        try {
-            val snapshot = snapshot()
-            storage.save(snapshot)
-            DirbasBackups.enqueue(appContext, snapshot)
-        } catch (e: Exception) {
-            Log.e("Dirbas", "Word lists could not be saved", e)
-            storageError = "Не удалось сохранить последние изменения. Предыдущее сохранение не перезаписано. " +
-                "Проверьте свободное место и перезапустите Dirbas."
+    // Main dispatcher owns mutations and scheduling. A running write is never cancelled.
+    private fun change(delayed: Boolean = false, edit: () -> Unit) {
+        if (busy || storageError != null) return
+        edit()
+        saves.changed(delayed)
+    }
+
+    fun add(list: WordList) = change { items.add(0, list) }
+    fun remove(list: WordList) = change { items.remove(list) }
+    fun rename(list: WordList, name: String) = change(true) { list.name = name }
+    fun mode(list: WordList, mode: DistributionMode) = change { list.distributionMode = mode }
+    fun reset(list: WordList) = change { list.words.forEach { it.weight = WEIGHT_START } }
+    fun answer(word: Word, correct: Boolean) = change { adjustWeightOnAnswer(word, correct) }
+    fun insert(list: WordList, word: Word) = change {
+        if (list.words.size < MAX_WORDS_PER_LIST) list.words.add(0, word)
+    }
+    fun edit(list: WordList, word: Word, replacement: Word?) = change {
+        val index = list.words.indexOfFirst { it === word }
+        if (index >= 0) {
+            if (replacement == null) list.words.removeAt(index) else list.words[index] = replacement
         }
     }
+
+    fun flush() = saves.flush()
 
     internal fun snapshot(): List<StoredList> = lists.map { list ->
         StoredList(list.id, list.name, list.words.map {
@@ -65,13 +104,25 @@ object WordListRepository {
 
     internal fun previousSnapshot(): List<StoredList>? = storage.latestBackup()
 
-    internal fun restore(incoming: List<StoredList>): Int {
-        val countBefore = lists.size
-        val restored = storage.restore(incoming)
-        replaceInMemory(restored)
-        storageError = null
-        DirbasBackups.enqueue(appContext, restored)
-        return (restored.size - countBefore).coerceAtLeast(0)
+    internal fun restore(incoming: List<StoredList>, report: (String) -> Unit) {
+        if (busy) return
+        busy = true
+        val recovering = storageError != null
+        scope.launch {
+            try {
+                saves.drain()
+                if (!recovering && storageError != null) return@launch
+                val countBefore = lists.size
+                val restored = withContext(Dispatchers.IO) { storage.restore(incoming) }
+                replaceInMemory(restored)
+                storageError = null
+                DirbasBackups.enqueue(appContext, restored)
+                val added = restored.size - countBefore
+                report(if (added > 0) "Добавлено списков: $added." else "Новых списков нет.")
+            } catch (_: Exception) {
+                report("Восстановить списки не удалось. Проверьте свободное место.")
+            } finally { busy = false }
+        }
     }
 
     private fun replaceInMemory(snapshot: List<StoredList>) {
@@ -87,11 +138,16 @@ object WordListRepository {
                 targetLang = list.targetLang
             )
         }
-        lists.clear()
-        lists.addAll(restored)
+        items.clear()
+        items.addAll(restored)
     }
 
     fun getById(id: Int): WordList? = lists.find { it.id == id }
 
-    fun nextId(): Int = (lists.maxOfOrNull { it.id } ?: 0) + 1
+    fun nextId(): Int {
+        val largest = lists.maxOfOrNull { it.id } ?: 0
+        if (largest < Int.MAX_VALUE - 1) return largest + 1
+        val ids = lists.mapTo(hashSetOf()) { it.id }
+        return (1 until Int.MAX_VALUE).first { it !in ids }
+    }
 }
