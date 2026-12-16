@@ -31,7 +31,7 @@ jobs:
           test -n "$manager"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "$sdk/platform-tools" >> "$GITHUB_PATH"
-          "$manager" --install 'platform-tools' 'emulator' 'platforms;android-37.0' 'build-tools;36.0.0' 'system-images;android-37.0;google_apis_playstore;x86_64'
+          "$manager" --install 'platform-tools' 'emulator' 'platforms;android-37.0' 'build-tools;36.0.0' 'system-images;android-35;google_apis;x86_64'
       - name: Build old and new APKs with the same debug key
         run: |
           git worktree add --detach "$RUNNER_TEMP/dirbas-v1" v1
@@ -46,7 +46,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           manager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name avdmanager -print -quit)
           test -n "$manager"
-          printf '%s\n' no | "$manager" create avd --name DirbasUpgrade --path "$ANDROID_AVD_HOME/DirbasUpgrade.avd" -k 'system-images;android-37.0;google_apis_playstore;x86_64'
+          printf '%s\n' no | "$manager" create avd --name DirbasUpgrade --path "$ANDROID_AVD_HOME/DirbasUpgrade.avd" -k 'system-images;android-35;google_apis;x86_64'
           test -f "$ANDROID_AVD_HOME/DirbasUpgrade.ini"
           emu="$ANDROID_HOME/emulator/emulator"
           "$emu" -list-avds | grep -Fx DirbasUpgrade
@@ -59,17 +59,19 @@ jobs:
             kill "$emu_pid" 2>/dev/null || true
           }
           trap diagnostics EXIT
-          for i in $(seq 1 90); do
+          for i in $(seq 1 180); do
             kill -0 "$emu_pid" || { echo 'Emulator exited before connecting to ADB'; exit 1; }
             [ "$(a get-state 2>/dev/null)" = device ] && break
             sleep 2
           done
-          test "$(a get-state 2>/dev/null)" = device
+          test "$(a get-state 2>/dev/null)" = device || { echo 'ADB never came online'; exit 1; }
           for i in $(seq 1 60); do
-            [ "$(a shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break
+            [ "$(timeout 10 adb -s emulator-5568 shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && timeout 15 adb -s emulator-5568 shell pm path android | grep -q "^package:" && break
             sleep 3
           done
-          test "$(a shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(timeout 10 adb -s emulator-5568 shell getprop sys.boot_completed | tr -d '\r')" = 1 || { echo 'Android never finished booting'; exit 1; }
+          timeout 15 adb -s emulator-5568 shell pm path android | grep -q "^package:" || { echo 'Package manager is not ready'; exit 1; }
+          echo 'Emulator ready; starting APK upgrade test'
           old="$RUNNER_TEMP/dirbas-v1/app/build/outputs/apk/debug/app-debug.apk"
           new=app/build/outputs/apk/debug/app-debug.apk
           a install "$old"
