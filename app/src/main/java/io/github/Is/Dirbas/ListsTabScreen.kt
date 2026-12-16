@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -89,13 +91,15 @@ fun ListsOverview(
                     words = mutableStateListOf<Word>().apply {
                         addAll(imported.words.map {
                             Word(
-                                english = it.english,
-                                russian = it.russian,
+                                source = it.source,
+                                translation  = it.translation,
                                 transcription = it.transcription.orEmpty(),
                                 weight = WEIGHT_START
                             )
                         })
-                    }
+                    },
+                    sourceLang = imported.sourceLang,
+                    targetLang = imported.targetLang
                 )
                 WordListRepository.lists.add(0, newList)
                 WordListRepository.save()
@@ -160,8 +164,14 @@ fun ListsOverview(
 
     if (showCreateDialog) {
         CreateListDialog(
-            onCreate = { name ->
-                val newList = WordList(id = WordListRepository.nextId(), name = name.trim())
+            // Теперь onCreate принимает три параметра: имя, исходный язык, язык перевода
+            onCreate = { name, sourceLang, targetLang ->
+                val newList = WordList(
+                    id = WordListRepository.nextId(),
+                    name = name.trim(),
+                    sourceLang = sourceLang, // Передаем выбранный язык слова
+                    targetLang = targetLang  // Передаем выбранный язык перевода
+                )
                 WordListRepository.lists.add(0, newList)
                 WordListRepository.save()
                 showCreateDialog = false
@@ -230,7 +240,7 @@ fun WordDetailScreen(
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             val transcriptionPart = if (!word.transcription.isNullOrBlank()) " [${word.transcription}]" else ""
                             Text(
-                                text = "${index + 1}. ${word.english}$transcriptionPart — ${word.russian}",
+                                text = "${index + 1}. ${word.source}$transcriptionPart — ${word.translation}",
                                 fontSize = 15.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -290,13 +300,13 @@ fun WordDetailScreen(
         WordFormDialog(
             title = "Редактировать слово",
             confirmLabel = "Сохранить",
-            initialEnglish = current.english,
+            initialEnglish = current.source,
             initialTranscription = current.transcription.orEmpty(),
-            initialRussian = current.russian,
+            initialRussian = current.translation,
             onConfirm = { english, transcription, russian ->
                 val idx = list.words.indexOfFirst { it === current }
                 if (idx >= 0) {
-                    list.words[idx] = current.copy(english = english.trim(), russian = russian.trim(), transcription = transcription.trim())
+                    list.words[idx] = current.copy(source = english.trim(), translation = russian.trim(), transcription = transcription.trim())
                     WordListRepository.save()
                 }
                 editingWord = null
@@ -339,7 +349,7 @@ private fun WordFormDialog(
         title = { Text(title) },
         text = {
             Column {
-                OutlinedTextField(value = english, onValueChange = { english = it }, label = { Text("English") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = english, onValueChange = { english = it }, label = { Text("Слово(оригинал)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = transcription, onValueChange = { transcription = it }, label = { Text("Транскрипция (не обязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
@@ -359,9 +369,10 @@ private fun WordFormDialog(
 fun ProbabilitySettingsScreen(list: WordList, onBack: () -> Unit) {
     BackHandler { onBack() }
     // Для настроек вероятностей оставляем локальный стейт, чтобы обновлялся RadioButton
-    var currentMode by remember { mutableStateOf(list.distributionMode) }
+    var currentMode by remember(list.id) { mutableStateOf(list.distributionMode) }
+    val scroll = rememberScrollState()
 
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад") }
             Text("Распределение", fontSize = 22.sp)
@@ -374,6 +385,13 @@ fun ProbabilitySettingsScreen(list: WordList, onBack: () -> Unit) {
             title = "Куча", description = "Все слова выпадают с одинаковой вероятностью.",
             selected = currentMode == DistributionMode.PILE,
             onClick = { currentMode = DistributionMode.PILE; list.distributionMode = currentMode; WordListRepository.save() }
+        )
+        Spacer(Modifier.height(10.dp))
+        ModeOption(
+            title = "Одноразовый (Экзамен)",
+            description = "Слова выпадают в случайном порядке ровно по одному разу. Тренировка завершится, когда закончатся слова.",
+            selected = currentMode == DistributionMode.ONE_TIME,
+            onClick = { currentMode = DistributionMode.ONE_TIME; list.distributionMode = currentMode; WordListRepository.save() }
         )
         Spacer(Modifier.height(10.dp))
         ModeOption(
@@ -422,16 +440,59 @@ private fun ModeOption(title: String, description: String, selected: Boolean, on
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CreateListDialog(onCreate: (String) -> Unit, onImportClick: () -> Unit, onDismiss: () -> Unit) {
+private fun CreateListDialog(
+    onCreate: (name: String, sourceLang: String, targetLang: String) -> Unit,
+    onImportClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
     var name by remember { mutableStateOf("") }
+
+    // Словарь доступных языков (можно расширять)
+    val languages = listOf(
+        "en" to "Английский",
+        "ru" to "Русский",
+        "de" to "Немецкий",
+        "zh" to "Китайский",
+        "fr" to "Французский"
+    )
+
+    var sourceLang by remember { mutableStateOf("en") }
+    var targetLang by remember { mutableStateOf("ru") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Новый список") },
         text = {
             Column {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Название") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(16.dp))
+
+                // Выбор языка слова (что показываем в вопросе)
+                Text("Язык слова:", fontSize = 12.sp)
+                LanguageDropdown(
+                    selectedLang = sourceLang,
+                    languages = languages,
+                    onLangSelected = { sourceLang = it }
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                // Выбор языка перевода (что вводит пользователь)
+                Text("Язык перевода:", fontSize = 12.sp)
+                LanguageDropdown(
+                    selectedLang = targetLang,
+                    languages = languages,
+                    onLangSelected = { targetLang = it }
+                )
+
                 Spacer(Modifier.height(16.dp))
                 Text("или", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                 Spacer(Modifier.height(8.dp))
@@ -441,8 +502,52 @@ private fun CreateListDialog(onCreate: (String) -> Unit, onImportClick: () -> Un
             }
         },
         confirmButton = {
-            TextButton(onClick = { onCreate(name) }, enabled = name.isNotBlank()) { Text("Создать") }
+            TextButton(
+                onClick = { onCreate(name, sourceLang, targetLang) },
+                enabled = name.isNotBlank()
+            ) { Text("Создать") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
     )
+}
+
+// Вспомогательный компонент для выпадающего списка
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LanguageDropdown(
+    selectedLang: String,
+    languages: List<Pair<String, String>>,
+    onLangSelected: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedName = languages.find { it.first == selectedLang }?.second ?: selectedLang
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it }
+    ) {
+        OutlinedTextField(
+            value = selectedName,
+            onValueChange = {},
+            readOnly = true,
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier.menuAnchor().fillMaxWidth()
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            languages.forEach { (code, langName) ->
+                DropdownMenuItem(
+                    text = { Text(langName) },
+                    onClick = {
+                        onLangSelected(code)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
 }

@@ -2,11 +2,13 @@ package io.github.Is.Dirbas
 
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import com.google.gson.annotations.SerializedName
 
 enum class DistributionMode {
     PILE,        // куча - все равновероятны
     PROGRESSIVE,  // прогрессивная
-    ADAPTIVE     // динамическая - по результатам ответов
+    ADAPTIVE,    // динамическая — по результатам ответов
+    ONE_TIME     // одноразовый — каждое слово выпадает ровно 1 раз (ВОТ ОНА)
 }
 
 /**
@@ -14,8 +16,8 @@ enum class DistributionMode {
  * а правка текста идёт через `copy()` - так вес переживает редактирование.
  */
 data class Word(
-    val english: String,
-    val russian: String,
+    @SerializedName("english") val source: String,
+    @SerializedName("russian") val translation: String,
     val transcription: String? = "",
     var weight: Double = 1.0
 )
@@ -29,9 +31,7 @@ data class WordList(
     val id: Int,
     var name: String,
     val words: SnapshotStateList<Word> = mutableStateListOf(),
-    var distributionMode: DistributionMode = DistributionMode.PILE
+    var distributionMode: DistributionMode = DistributionMode.PILE,
+    val sourceLang: String = "en", // Язык слова (вопрос)
+    val targetLang: String = "ru"  // Язык перевода (ответ)
 )
-
-// Лимит из O(n) в pickNextWord и O(n)-сериализации на каждое save().
-// 20000 покрывает реальные сценарии с запасом и защищает от импорта гигантов.
-const val MAX_WORDS_PER_LIST = 20000

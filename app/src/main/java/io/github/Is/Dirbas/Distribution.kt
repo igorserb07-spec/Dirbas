@@ -40,6 +40,7 @@ fun computeEffectiveWeight(rank: Int, total: Int, mode: DistributionMode, word: 
     return when (mode) {
         DistributionMode.PILE -> 1.0
         DistributionMode.ADAPTIVE -> word.weight.coerceAtLeast(WEIGHT_MIN)
+        DistributionMode.ONE_TIME -> 1.0
 
         DistributionMode.PROGRESSIVE -> {
             if (total >= 90) {

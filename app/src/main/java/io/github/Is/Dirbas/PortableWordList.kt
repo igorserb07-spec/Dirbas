@@ -1,5 +1,7 @@
 package io.github.Is.Dirbas
 
+import com.google.gson.annotations.SerializedName
+
 /**
  * DTO для импорта/экспорта через файл.
  *
@@ -32,11 +34,13 @@ package io.github.Is.Dirbas
  */
 data class PortableWordList(
     val name: String,
-    val words: List<PortableWord>
+    val words: List<PortableWord>,
+    val sourceLang: String = "en",
+    val targetLang: String = "ru"
 )
 
 data class PortableWord(
-    val english: String,
-    val russian: String,
+    @SerializedName("english") val source: String,
+    @SerializedName("russian") val translation: String,
     val transcription: String? = ""
 )

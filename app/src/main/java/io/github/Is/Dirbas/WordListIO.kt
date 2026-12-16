@@ -26,13 +26,15 @@ object WordListIO {
         val portable = PortableWordList(
             name = list.name,
             words = list.words.map {
-                PortableWord(it.english, it.russian, it.transcription)
-            }
+                PortableWord(it.source, it.translation, it.transcription)
+            },
+            sourceLang = list.sourceLang,
+            targetLang = list.targetLang
         )
         context.contentResolver.openOutputStream(uri)?.use { stream ->
             stream.write(gson.toJson(portable).toByteArray(Charsets.UTF_8))
-        }
-        true
+            true
+        } ?: false
     } catch (e: Exception) {
         e.printStackTrace(); false
     }
@@ -42,7 +44,7 @@ object WordListIO {
             it.readBytes().toString(Charsets.UTF_8)
         }
         if (json.isNullOrBlank()) null
-        else gson.fromJson(json, PortableWordList::class.java)
+        else WordListCodec.decodePortable(json)
     } catch (e: Exception) {
         e.printStackTrace(); null
     }

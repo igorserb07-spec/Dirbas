@@ -28,6 +28,11 @@ object AppSettings {
     private const val NONE = -1
     private const val KEY_AUTO_ADVANCE = "auto_advance"
     private const val KEY_REVERSE_MODE = "reverse_mode"
+    private const val KEY_AUDIO_DICTATION = "audio_dictation"
+
+    var audioDictation: Boolean
+        get() = prefs.getBoolean(KEY_AUDIO_DICTATION, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUDIO_DICTATION, value).apply()
 
 
     var autoAdvance: Boolean
