@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -34,8 +35,8 @@ fun ListsTabScreen(
     onSelectList: (Int?) -> Unit,
     onListDeleted: (Int) -> Unit
 ) {
-    var openedListId by remember { mutableStateOf<Int?>(null) }
-    var probabilityListId by remember { mutableStateOf<Int?>(null) }
+    var openedListId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var probabilityListId by rememberSaveable { mutableStateOf<Int?>(null) }
     var showCatalog by remember { mutableStateOf(false) } // Для каталога
 
     val openedList = openedListId?.let { WordListRepository.getById(it) }

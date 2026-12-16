@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
                 return@MaterialTheme
             }
 
+            val training = rememberTraining(selectedListId?.let(WordListRepository::getById), audioDictation)
             Scaffold(
                 // Нижняя панель навигации по трём основным разделам приложения.
                 bottomBar = {
@@ -138,6 +139,7 @@ class MainActivity : ComponentActivity() {
                         // Получает активный список и флаг автоперехода как
                         // read-only параметры; изменения настроек здесь не пишутся.
                         0 -> TrainingTabScreen(
+                            training = training,
                             selectedListId = selectedListId,
                             autoAdvance = autoAdvance,
                             audioDictation = audioDictation,

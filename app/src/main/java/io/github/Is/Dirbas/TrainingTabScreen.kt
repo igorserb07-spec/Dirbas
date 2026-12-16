@@ -1,7 +1,6 @@
 package io.github.Is.Dirbas
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.runtime.saveable.rememberSaveable
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -22,7 +21,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 @Composable
-fun TrainingTabScreen(
+internal fun TrainingTabScreen(
+    training: MutableState<TrainingRound?>,
     selectedListId: Int?,
     autoAdvance: Boolean,
     audioDictation: Boolean,
@@ -38,18 +38,18 @@ fun TrainingTabScreen(
         return
     }
 
-    var isTraining by rememberSaveable(list.id, audioDictation) { mutableStateOf(false) }
+    val session = training.value
     val useDictation = audioDictation && englishIsSource(list.sourceLang, list.targetLang) != null
-    if (isTraining) {
-        TrainingProcess(list, autoAdvance, useDictation, reverseMode, onReverseModeChange) {
-            isTraining = false
+    if (session != null) {
+        TrainingProcess(list, autoAdvance, useDictation, session, onReverseModeChange) {
+            training.value = null
         }
     } else {
         StartTrainingScreen(
             list = list,
             audioDictation = audioDictation,
             onAudioDictationChange = onAudioDictationChange,
-            onStart = { isTraining = true }
+            onStart = { training.value = TrainingRound.start(list, reverseMode) }
         )
     }
 }
@@ -114,15 +114,12 @@ private fun TrainingProcess(
     list: WordList,
     autoAdvance: Boolean,
     audioDictation: Boolean,
-    initialReverse: Boolean,
+    session: TrainingRound,
     onReverseModeChange: (Boolean) -> Unit,
     onStop: () -> Unit
 ) {
     BackHandler(onBack = onStop)
 
-    val session = rememberSaveable(list.id, audioDictation, saver = TrainingRound.saver) {
-        TrainingRound.start(list, initialReverse)
-    }
     val reverseMode = session.reverse
     val round = session.turn
     val englishInput = session.english

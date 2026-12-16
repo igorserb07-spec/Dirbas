@@ -48,4 +48,16 @@ class TrainingRoundTest {
         assertTrue(restored.reverse)
         assertEquals(index, restored.index)
     }
+
+    @Test fun sessionKeyPreservesProgressButRejectsChangedCardsAndModes() {
+        val key = list.trainingKey(false)
+        list.words.first().weight = 2.0
+        assertEquals(key, list.trainingKey(false))
+        assertNotEquals(key, list.trainingKey(true))
+        list.distributionMode = DistributionMode.ADAPTIVE
+        assertNotEquals(key, list.trainingKey(false))
+        list.distributionMode = DistributionMode.ONE_TIME
+        list.words[0] = Word("new", "новый")
+        assertNotEquals(key, list.trainingKey(false))
+    }
 }
