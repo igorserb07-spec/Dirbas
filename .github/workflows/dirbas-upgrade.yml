@@ -134,3 +134,5 @@ jobs:
           py tap 'Списки'
           py assert 'Legacy Migration'
           a exec-out run-as "$pkg" cat files/word_lists.json | cmp "$RUNNER_TEMP/migrated.json" -
+          # Run only after all v1 upgrade and restart checks on this emulator.
+          ANDROID_SERIAL=emulator-5568 bash gradlew --no-daemon :app:connectedDebugAndroidTest
