@@ -85,8 +85,7 @@ fun CatalogScreen(onBack: () -> Unit) {
                                     sourceLang = course.sourceLang,
                                     targetLang = course.targetLang
                                 )
-                                WordListRepository.lists.add(0, newList)
-                                WordListRepository.save()
+                                WordListRepository.add(newList)
 
                                 Toast.makeText(
                                     context,

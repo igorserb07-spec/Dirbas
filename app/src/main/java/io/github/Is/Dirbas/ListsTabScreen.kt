@@ -53,8 +53,7 @@ fun ListsTabScreen(
             onBack = { openedListId = null },
             onDeleted = {
                 val id = openedList.id
-                WordListRepository.lists.remove(openedList)
-                WordListRepository.save()
+                WordListRepository.remove(openedList)
                 openedListId = null
                 onListDeleted(id)
             }
@@ -106,8 +105,7 @@ fun ListsOverview(
                         sourceLang = imported.sourceLang,
                         targetLang = imported.targetLang
                     )
-                    WordListRepository.lists.add(0, newList)
-                    WordListRepository.save()
+                    WordListRepository.add(newList)
                     Toast.makeText(context, "Импортировано: ${newList.name}", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -178,8 +176,7 @@ fun ListsOverview(
                     sourceLang = sourceLang, // Передаем выбранный язык слова
                     targetLang = targetLang  // Передаем выбранный язык перевода
                 )
-                WordListRepository.lists.add(0, newList)
-                WordListRepository.save()
+                WordListRepository.add(newList)
                 showCreateDialog = false
             },
             onImportClick = {
@@ -199,7 +196,7 @@ fun WordDetailScreen(
 ) {
     BackHandler { onBack() }
 
-    var name by remember { mutableStateOf(list.name) }
+    DisposableEffect(list) { onDispose { WordListRepository.flush() } }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingWord by remember { mutableStateOf<Word?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -224,8 +221,8 @@ fun WordDetailScreen(
             }
 
             OutlinedTextField(
-                value = name,
-                onValueChange = { name = it; list.name = it; WordListRepository.save() },
+                value = list.name,
+                onValueChange = { WordListRepository.rename(list, it) },
                 label = { Text("Название списка") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -256,8 +253,7 @@ fun WordDetailScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = {
-                                list.words.removeAt(index)
-                                WordListRepository.save()
+                                WordListRepository.edit(list, word, null)
                             }) {
                                 Icon(Icons.Default.Delete, contentDescription = "Удалить")
                             }
@@ -296,8 +292,7 @@ fun WordDetailScreen(
             initialEnglish = "", initialTranscription = "", initialRussian = "",
             onConfirm = { english, transcription, russian ->
                 if (list.words.size < MAX_WORDS_PER_LIST) {
-                    list.words.add(0, Word(english.trim(), russian.trim(), transcription.trim()))
-                    WordListRepository.save()
+                    WordListRepository.insert(list, Word(english.trim(), russian.trim(), transcription.trim()))
                 }
                 showAddDialog = false
             },
@@ -313,11 +308,7 @@ fun WordDetailScreen(
             initialTranscription = current.transcription.orEmpty(),
             initialRussian = current.translation,
             onConfirm = { english, transcription, russian ->
-                val idx = list.words.indexOfFirst { it === current }
-                if (idx >= 0) {
-                    list.words[idx] = current.copy(source = english.trim(), translation = russian.trim(), transcription = transcription.trim())
-                    WordListRepository.save()
-                }
+                WordListRepository.edit(list, current, current.copy(source = english.trim(), translation = russian.trim(), transcription = transcription.trim()))
                 editingWord = null
             },
             onDismiss = { editingWord = null }
@@ -377,8 +368,7 @@ private fun WordFormDialog(
 @Composable
 fun ProbabilitySettingsScreen(list: WordList, onBack: () -> Unit) {
     BackHandler { onBack() }
-    // Для настроек вероятностей оставляем локальный стейт, чтобы обновлялся RadioButton
-    var currentMode by remember(list.id) { mutableStateOf(list.distributionMode) }
+    val currentMode = list.distributionMode
     val scroll = rememberScrollState()
 
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp)) {
@@ -393,26 +383,26 @@ fun ProbabilitySettingsScreen(list: WordList, onBack: () -> Unit) {
         ModeOption(
             title = "Куча", description = "Все слова выпадают с одинаковой вероятностью.",
             selected = currentMode == DistributionMode.PILE,
-            onClick = { currentMode = DistributionMode.PILE; list.distributionMode = currentMode; WordListRepository.save() }
+            onClick = { WordListRepository.mode(list, DistributionMode.PILE) }
         )
         Spacer(Modifier.height(10.dp))
         ModeOption(
             title = "Одноразовый (Экзамен)",
             description = "Слова выпадают в случайном порядке ровно по одному разу. Тренировка завершится, когда закончатся слова.",
             selected = currentMode == DistributionMode.ONE_TIME,
-            onClick = { currentMode = DistributionMode.ONE_TIME; list.distributionMode = currentMode; WordListRepository.save() }
+            onClick = { WordListRepository.mode(list, DistributionMode.ONE_TIME) }
         )
         Spacer(Modifier.height(10.dp))
         ModeOption(
             title = "Прогрессивная", description = "Недавно добавленные слова выпадают чаще.",
             selected = currentMode == DistributionMode.PROGRESSIVE,
-            onClick = { currentMode = DistributionMode.PROGRESSIVE; list.distributionMode = currentMode; WordListRepository.save() }
+            onClick = { WordListRepository.mode(list, DistributionMode.PROGRESSIVE) }
         )
         Spacer(Modifier.height(10.dp))
         ModeOption(
             title = "Динамическая", description = "Вес слова меняется по результатам ответов:\nУгаданные слова выпадают реже",
             selected = currentMode == DistributionMode.ADAPTIVE,
-            onClick = { currentMode = DistributionMode.ADAPTIVE; list.distributionMode = currentMode; WordListRepository.save() }
+            onClick = { WordListRepository.mode(list, DistributionMode.ADAPTIVE) }
         )
 
         Spacer(Modifier.height(24.dp))
@@ -422,8 +412,7 @@ fun ProbabilitySettingsScreen(list: WordList, onBack: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             OutlinedButton(
                 onClick = {
-                    list.words.forEach { it.weight = WEIGHT_START }
-                    WordListRepository.save()
+                    WordListRepository.reset(list)
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Сбросить все веса") }

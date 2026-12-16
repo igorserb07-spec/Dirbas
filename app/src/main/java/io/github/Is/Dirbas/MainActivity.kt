@@ -39,6 +39,11 @@ import androidx.compose.ui.unit.dp
  * остаётся максимально «тонкой» (см. Single-Activity Architecture).
  */
 class MainActivity : ComponentActivity() {
+    override fun onStop() {
+        WordListRepository.flush()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Инициализируем репозиторий списков слов (загрузка из persistent-хранилища).
@@ -89,6 +94,10 @@ class MainActivity : ComponentActivity() {
         MaterialTheme(
             colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()
         ) {
+            if (WordListRepository.busy) {
+                Text("Загрузка списков…")
+                return@MaterialTheme
+            }
             val storageError = WordListRepository.storageError
             if (storageError != null) {
                 DataRecoveryScreen(storageError)

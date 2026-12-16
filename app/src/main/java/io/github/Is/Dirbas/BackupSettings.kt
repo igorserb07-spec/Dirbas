@@ -108,10 +108,9 @@ internal fun BackupActions(storageError: String? = null) {
             confirmButton = {
                 TextButton(onClick = {
                     pending = null
-                    note = try {
-                        val added = WordListRepository.restore(snapshot)
-                        if (added > 0) "Добавлено списков: $added." else "Новых списков нет."
-                    } catch (_: Exception) { "Восстановить списки не удалось. Проверьте свободное место." }
+                    WordListRepository.restore(snapshot) { message ->
+                        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                    }
                 }) { Text("Восстановить") }
             },
             dismissButton = { TextButton(onClick = { pending = null }) { Text("Отмена") } }

@@ -261,8 +261,7 @@ private fun TrainingProcess(
                     } else {
                         gradeAnswer(translationInput, expected)
                     }
-                    adjustWeightOnAnswer(word, status != AnswerStatus.WRONG)
-                    WordListRepository.save()
+                    WordListRepository.answer(word, status != AnswerStatus.WRONG)
                     answerStatus = status
                 }
             },
