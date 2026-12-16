@@ -17,9 +17,19 @@ object WordListRepository {
     private val items = mutableStateListOf<WordList>()
     val lists: List<WordList> get() = items
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var debounce: Job? = null
-    private var writer: Job? = null
-    private var dirty = false
+    private val saves = SnapshotWriter(scope, onFailure = { error ->
+        Log.e("Dirbas", "Word lists could not be saved", error)
+        storageError = "Не удалось сохранить последние изменения. Проверьте свободное место и перезапустите Dirbas."
+    }) {
+        val view = Snapshot.takeSnapshot()
+        try {
+            withContext(Dispatchers.IO) {
+                val data = view.enter { snapshot() }
+                storage.save(data)
+                DirbasBackups.enqueue(appContext, data)
+            }
+        } finally { view.dispose() }
+    }
     var busy by mutableStateOf(true)
         private set
     var storageError by mutableStateOf<String?>(null)
@@ -48,8 +58,7 @@ object WordListRepository {
                     Word("dog", "собака", "dɒɡ"),
                     Word("bird", "птица", "bɜːd")
                 )))
-                dirty = true
-                flush()
+                saves.changed()
             } else {
                 replaceInMemory(saved)
             }
@@ -66,10 +75,7 @@ object WordListRepository {
     private fun change(delayed: Boolean = false, edit: () -> Unit) {
         if (busy || storageError != null) return
         edit()
-        dirty = true
-        debounce?.cancel()
-        if (delayed) debounce = scope.launch { delay(350); flush() }
-        else flush()
+        saves.changed(delayed)
     }
 
     fun add(list: WordList) = change { items.add(0, list) }
@@ -88,30 +94,7 @@ object WordListRepository {
         }
     }
 
-    fun flush() {
-        debounce?.cancel()
-        debounce = null
-        if (!dirty || writer?.isActive == true || storageError != null) return
-        writer = scope.launch {
-            while (dirty && debounce == null) {
-                dirty = false
-                try {
-                    val view = Snapshot.takeSnapshot()
-                    try {
-                        withContext(Dispatchers.IO) {
-                            val data = view.enter { snapshot() }
-                            storage.save(data)
-                            DirbasBackups.enqueue(appContext, data)
-                        }
-                    } finally { view.dispose() }
-                } catch (e: Exception) {
-                    Log.e("Dirbas", "Word lists could not be saved", e)
-                    storageError = "Не удалось сохранить последние изменения. Проверьте свободное место и перезапустите Dirbas."
-                    break
-                }
-            }
-        }
-    }
+    fun flush() = saves.flush()
 
     internal fun snapshot(): List<StoredList> = lists.map { list ->
         StoredList(list.id, list.name, list.words.map {
@@ -125,10 +108,9 @@ object WordListRepository {
         if (busy) return
         busy = true
         val recovering = storageError != null
-        flush()
         scope.launch {
             try {
-                writer?.join()
+                saves.drain()
                 if (!recovering && storageError != null) return@launch
                 val countBefore = lists.size
                 val restored = withContext(Dispatchers.IO) { storage.restore(incoming) }
@@ -162,5 +144,10 @@ object WordListRepository {
 
     fun getById(id: Int): WordList? = lists.find { it.id == id }
 
-    fun nextId(): Int = (lists.maxOfOrNull { it.id } ?: 0) + 1
+    fun nextId(): Int {
+        val largest = lists.maxOfOrNull { it.id } ?: 0
+        if (largest < Int.MAX_VALUE - 1) return largest + 1
+        val ids = lists.mapTo(hashSetOf()) { it.id }
+        return (1 until Int.MAX_VALUE).first { it !in ids }
+    }
 }
