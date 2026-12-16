@@ -1,0 +1,51 @@
+package io.github.Is.Dirbas
+
+import androidx.compose.runtime.mutableStateListOf
+import org.junit.Assert.*
+import org.junit.Test
+
+class TrainingRoundTest {
+    private val list = WordList(7, "Test", mutableStateListOf(
+        Word("a", "а"), Word("a", "а"), Word("b", "б")
+    ), DistributionMode.ONE_TIME)
+
+    @Test fun restoredQueueHasEachIndexOnceAndStaleTimerCannotSkip() {
+        var session = TrainingRound.start(list, false)
+        val seen = mutableSetOf<Int>()
+        repeat(3) { turn ->
+            assertTrue(seen.add(session.index))
+            session = TrainingRound.restore(session.save())
+            session.advance(turn, list)
+            session.advance(turn, list)
+            assertEquals(turn + 1, session.turn)
+        }
+        assertEquals(-1, TrainingRound.restore(session.save()).index)
+    }
+
+    @Test fun restoredGradeCannotBeResubmitted() {
+        val session = TrainingRound.start(list, false)
+        session.english = "a"
+        session.translation = "а"
+        val grade = DictationGrade(AnswerStatus.CORRECT, AnswerStatus.TYPO)
+        assertTrue(session.submit(0, grade.overall, grade, 100))
+        val restored = TrainingRound.restore(session.save())
+        assertFalse(restored.submit(0, AnswerStatus.WRONG, null, 200))
+        assertFalse(restored.swap(0))
+        assertEquals(session.index, restored.index)
+        assertEquals("a", restored.english)
+        assertEquals("а", restored.translation)
+        assertEquals(grade, restored.grade)
+        assertEquals(900L, restored.deadline)
+    }
+
+    @Test fun swapClearsInputButDoesNotConsumeCard() {
+        val session = TrainingRound.start(list, false)
+        val index = session.index
+        session.translation = "old"
+        assertTrue(session.swap(0))
+        val restored = TrainingRound.restore(session.save())
+        assertEquals("", restored.translation)
+        assertTrue(restored.reverse)
+        assertEquals(index, restored.index)
+    }
+}
