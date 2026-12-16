@@ -56,6 +56,7 @@ internal object WordListCodec {
     }
 
     fun decode(text: String): StoredLists {
+        require(text.isNotBlank()) { "Empty snapshot" }
         validateKeys(gson.newJsonReader(text.reader()))
         val root = requireNotNull(gson.fromJson(text, JsonElement::class.java))
         val version: Int
