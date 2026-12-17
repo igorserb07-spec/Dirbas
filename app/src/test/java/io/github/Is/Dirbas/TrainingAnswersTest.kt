@@ -5,10 +5,18 @@ import org.junit.Test
 
 class TrainingAnswersTest {
     @Test
-    fun dictationCanUseEnglishOnEitherSideOfAList() {
-        assertEquals(true, englishIsSource("en-US", "ru"))
-        assertEquals(false, englishIsSource("de", "en-GB"))
-        assertEquals(null, englishIsSource("de", "ru"))
+    fun dictationStillUsesEnglishOnEitherSideOfAnExistingList() {
+        assertEquals(true, dictationUsesSource("en-US", "ru"))
+        assertEquals(false, dictationUsesSource("de", "en-GB"))
+    }
+
+    @Test
+    fun dictationSupportsGermanOnEitherSideOfARussianList() {
+        assertEquals(true, dictationUsesSource("de-DE", "ru"))
+        assertEquals(false, dictationUsesSource("ru-RU", "de"))
+        assertEquals(true, dictationUsesSource("fr-FR", "de-DE"))
+        val grade = gradeDictation("Bücher", "книги", "Bücher", "книги")
+        assertEquals(AnswerStatus.CORRECT, grade.overall)
     }
 
     @Test

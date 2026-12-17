@@ -4,6 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -26,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
 /**
@@ -105,10 +109,11 @@ class MainActivity : ComponentActivity() {
             }
 
             val training = rememberTraining(selectedListId?.let(WordListRepository::getById), audioDictation)
+            val hideNavigation = currentTab == 0 && WindowInsets.ime.getBottom(LocalDensity.current) > 0
             Scaffold(
                 // Нижняя панель навигации по трём основным разделам приложения.
                 bottomBar = {
-                    NavigationBar {
+                    if (!hideNavigation) NavigationBar {
                         NavigationBarItem(
                             selected = currentTab == 0,
                             onClick = { currentTab = 0 },
@@ -133,7 +138,7 @@ class MainActivity : ComponentActivity() {
                 // Контейнер для содержимого активной вкладки.
                 // padding(innerPadding) обязателен: иначе контент будет
                 // перекрываться системными барами и нижней навигацией.
-                Box(Modifier.fillMaxSize().padding(innerPadding)) {
+                Box(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
                     when (currentTab) {
                         // Вкладка «Тренировка»
                         // Получает активный список и флаг автоперехода как

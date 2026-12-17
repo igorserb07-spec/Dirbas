@@ -4,12 +4,16 @@ import kotlin.math.abs
 
 enum class AnswerStatus { CORRECT, TYPO, WRONG }
 
-internal fun englishIsSource(sourceLanguage: String, targetLanguage: String): Boolean? {
-    fun isEnglish(tag: String) = tag.substringBefore('-').equals("en", ignoreCase = true)
+/** Preserve English dictations on existing lists; otherwise prefer the non-Russian side. */
+internal fun dictationUsesSource(sourceLanguage: String, targetLanguage: String): Boolean {
+    fun base(tag: String) = java.util.Locale.forLanguageTag(tag).language
+    val source = base(sourceLanguage)
+    val target = base(targetLanguage)
     return when {
-        isEnglish(sourceLanguage) -> true
-        isEnglish(targetLanguage) -> false
-        else -> null
+        source == "en" -> true
+        target == "en" -> false
+        source == "ru" && target != "ru" && target.isNotEmpty() -> false
+        else -> true
     }
 }
 
@@ -36,11 +40,11 @@ internal data class DictationGrade(val spelling: AnswerStatus, val translation: 
 internal fun gradeDictation(
     spelling: String,
     translation: String,
-    english: String,
-    russian: String
+    spokenWord: String,
+    expectedTranslation: String
 ) = DictationGrade(
-    gradeAnswer(spelling, english, acceptTypos = false),
-    gradeAnswer(translation, russian)
+    gradeAnswer(spelling, spokenWord, acceptTypos = false),
+    gradeAnswer(translation, expectedTranslation)
 )
 
 fun levenshtein(a: String, b: String): Int {

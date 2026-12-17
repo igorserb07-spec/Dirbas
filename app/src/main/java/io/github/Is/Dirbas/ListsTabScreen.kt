@@ -132,11 +132,14 @@ fun ListsOverview(
             Spacer(Modifier.height(16.dp))
 
             if (lists.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     Text("Списков пока нет.\nНажмите «+», чтобы создать первый.", fontSize = 15.sp, textAlign = TextAlign.Center)
                 }
             } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 88.dp)) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     itemsIndexed(lists, key = { _, list -> list.id }) { _, list ->
                         val isSelected = list.id == selectedListId
                         Card(
@@ -160,10 +163,15 @@ fun ListsOverview(
                     }
                 }
             }
-        }
-
-        FloatingActionButton(onClick = { showCreateDialog = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-            Icon(Icons.Default.Add, contentDescription = "Создать список")
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = { showCreateDialog = true },
+                modifier = Modifier.align(Alignment.End)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Создать список")
+            }
         }
     }
 

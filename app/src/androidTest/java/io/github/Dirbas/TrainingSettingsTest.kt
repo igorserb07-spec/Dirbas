@@ -37,7 +37,7 @@ class TrainingSettingsTest {
         compose.setContent {
             var dictation by remember { mutableStateOf(false) }
             MaterialTheme {
-                StartTrainingScreen(list, dictation, { dictation = it }, {})
+                StartTrainingScreen(list, "de-DE", if (dictation) remember { DeviceSpeech() } else null, { dictation = it }, {})
             }
         }
         compose.onNodeWithContentDescription("Аудиодиктант").assertIsOff().performClick().assertIsOn()

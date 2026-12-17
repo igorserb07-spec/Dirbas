@@ -8,10 +8,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import java.util.Locale
 
-private const val OFFLINE_VOICE_MESSAGE =
-    "Английская озвучка недоступна. Установите офлайн-голос английского языка в настройках синтеза речи Android и начните тренировку заново."
+internal fun speechLanguageName(languageTag: String): String =
+    Locale.forLanguageTag(languageTag).getDisplayName(Locale.forLanguageTag("ru"))
+        .ifBlank { languageTag }.ifBlank { "Язык списка" }
 
-internal class EnglishSpeech {
+private fun unavailable(offlineOnly: Boolean, languageTag: String): String =
+    if (offlineOnly) "Нет офлайн-голоса для языка «${speechLanguageName(languageTag)}». Установите голос в настройках синтеза речи Android или выключите аудиодиктант."
+    else "Озвучка для этого языка недоступна."
+
+internal class DeviceSpeech {
     var ready by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
@@ -27,24 +32,26 @@ internal class EnglishSpeech {
                 if (disposed) return@post
                 val speech = engine
                 if (status != TextToSpeech.SUCCESS || speech == null) {
-                    error = if (offlineOnly) OFFLINE_VOICE_MESSAGE else "Озвучка для этого языка недоступна."
+                    error = unavailable(offlineOnly, languageTag)
                     return@post
                 }
 
-                val englishAvailable = if (offlineOnly) {
+                val locale = Locale.forLanguageTag(languageTag)
+                val available = if (locale.language.isBlank()) false else if (offlineOnly) {
                     val voice = speech.voices.orEmpty()
-                        .filter { it.locale.language == "en" && !it.isNetworkConnectionRequired &&
+                        .filter { it.locale.language == locale.language && !it.isNetworkConnectionRequired &&
                             TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
-                        .sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale == Locale.US }
+                        .sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale == locale }
+                            .thenByDescending { locale.country.isNotEmpty() && it.locale.country == locale.country }
                             .thenByDescending { it.quality }
                             .thenBy { it.name })
                         .firstOrNull()
                     voice != null && speech.setVoice(voice) == TextToSpeech.SUCCESS
                 } else {
-                    speech.setLanguage(Locale.forLanguageTag(languageTag)) >= TextToSpeech.LANG_AVAILABLE
+                    speech.setLanguage(locale) >= TextToSpeech.LANG_AVAILABLE
                 }
-                if (!englishAvailable) {
-                    error = if (offlineOnly) OFFLINE_VOICE_MESSAGE else "Озвучка для этого языка недоступна."
+                if (!available) {
+                    error = unavailable(offlineOnly, languageTag)
                     return@post
                 }
 
@@ -84,9 +91,9 @@ internal class EnglishSpeech {
 }
 
 @Composable
-internal fun rememberEnglishSpeech(offlineOnly: Boolean, languageTag: String): EnglishSpeech {
+internal fun rememberDeviceSpeech(offlineOnly: Boolean, languageTag: String): DeviceSpeech {
     val context = LocalContext.current.applicationContext
-    val speech = remember(context, offlineOnly, languageTag) { EnglishSpeech() }
+    val speech = remember(context, offlineOnly, languageTag) { DeviceSpeech() }
     DisposableEffect(speech) {
         speech.initialize(context, offlineOnly, languageTag)
         onDispose { speech.close() }
