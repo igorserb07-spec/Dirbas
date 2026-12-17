@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -13,6 +14,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -163,8 +166,8 @@ private fun TrainingProcess(
 
     LaunchedEffect(round, answerStatus, autoAdvance) {
         if (!autoAdvance) return@LaunchedEffect
-        if (answerStatus != AnswerStatus.CORRECT && answerStatus != AnswerStatus.TYPO) return@LaunchedEffect
-        delay((session.deadline - SystemClock.elapsedRealtime()).coerceIn(0L, 800L))
+        val remaining = session.remainingAutoAdvanceMillis(SystemClock.elapsedRealtime()) ?: return@LaunchedEffect
+        delay(remaining)
         goNext()
     }
 
@@ -268,7 +271,7 @@ private fun TrainingProcess(
             DictationFeedback("Слово на слух", grade.spelling, spokenWord)
             DictationFeedback("Перевод", grade.translation, translation)
         } else {
-            answerStatus?.let { Text(answerFeedback(it, expected)) }
+            answerStatus?.let { AnswerFeedbackPanel(status = it, expected = expected) }
         }
 
         OutlinedButton(
@@ -283,9 +286,29 @@ private fun TrainingProcess(
 
 @Composable
 private fun DictationFeedback(label: String, status: AnswerStatus, expected: String) {
-    Column(Modifier.fillMaxWidth()) {
-        Text(label, style = MaterialTheme.typography.labelLarge)
-        Text(answerFeedback(status, expected))
+    AnswerFeedbackPanel(status = status, expected = expected, label = label)
+}
+
+@Composable
+private fun AnswerFeedbackPanel(status: AnswerStatus, expected: String, label: String? = null) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val (background, foreground) = when (status) {
+        AnswerStatus.CORRECT -> if (dark) Color(0xFF173623) to Color(0xFF9DE6AB)
+            else Color(0xFFDDF6E3) to Color(0xFF174B26)
+        AnswerStatus.TYPO -> if (dark) Color(0xFF3B2F13) to Color(0xFFFFDA85)
+            else Color(0xFFFFEBC0) to Color(0xFF5C3C00)
+        AnswerStatus.WRONG -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = background,
+        contentColor = foreground
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            if (label != null) Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(answerFeedback(status, expected), style = MaterialTheme.typography.bodyLarge)
+        }
     }
 }
 

@@ -35,8 +35,17 @@ internal class TrainingRound private constructor(
         if (token != turn || result != null || index < 0) return false
         grade = dictation
         result = status
-        deadline = now + if (status == AnswerStatus.TYPO) 800L else 400L
+        deadline = status.autoAdvancePause()?.let { now + it } ?: 0L
         return true
+    }
+
+    fun remainingAutoAdvanceMillis(now: Long): Long? =
+        result?.autoAdvancePause()?.let { pause -> (deadline - now).coerceIn(0L, pause) }
+
+    private fun AnswerStatus.autoAdvancePause(): Long? = when (this) {
+        AnswerStatus.CORRECT -> 400L
+        AnswerStatus.TYPO -> 1_000L
+        AnswerStatus.WRONG -> null
     }
 
     private fun clear() {
