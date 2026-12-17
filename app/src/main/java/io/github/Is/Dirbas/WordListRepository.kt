@@ -22,14 +22,11 @@ object WordListRepository {
         hasUnsavedChanges = true
         storageError = "Не удалось сохранить последние изменения. Они пока в памяти. Освободите место и повторите сохранение или сохраните аварийную копию. Не закрывайте Dirbas до этого."
     }) {
-        val view = Snapshot.takeSnapshot()
-        try {
-            withContext(Dispatchers.IO) {
-                val data = view.enter { snapshot() }
-                storage.save(data)
-                DirbasBackups.enqueue(appContext, data)
-            }
-        } finally { view.dispose() }
+        val data = snapshotInBackground()
+        withContext(Dispatchers.IO) {
+            storage.save(data)
+            DirbasBackups.enqueue(appContext, data)
+        }
     }
     var busy by mutableStateOf(true)
         private set
@@ -143,7 +140,7 @@ object WordListRepository {
                 saves.markRecovered()
                 hasUnsavedChanges = false
                 storageError = null
-                DirbasBackups.enqueue(appContext, restored)
+                withContext(Dispatchers.IO) { DirbasBackups.enqueue(appContext, restored) }
                 val added = restored.size - countBefore
                 report(if (added > 0) "Добавлено списков: $added." else "Новых списков нет.")
             } catch (_: Exception) {
@@ -152,8 +149,9 @@ object WordListRepository {
         }
     }
 
-    private fun replaceInMemory(snapshot: List<StoredList>) {
-        val restored = snapshot.map { list ->
+    private suspend fun replaceInMemory(snapshot: List<StoredList>) {
+        // Construct unshared models off the UI thread; publish only the complete result.
+        val restored = withContext(Dispatchers.Default) { snapshot.map { list ->
             WordList(
                 id = list.id,
                 name = list.name,
@@ -164,9 +162,11 @@ object WordListRepository {
                 sourceLang = list.sourceLang,
                 targetLang = list.targetLang
             )
+        } }
+        Snapshot.withMutableSnapshot {
+            items.clear()
+            items.addAll(restored)
         }
-        items.clear()
-        items.addAll(restored)
     }
 
     fun getById(id: Int): WordList? = lists.find { it.id == id }

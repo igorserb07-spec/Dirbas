@@ -126,21 +126,36 @@ internal object WordListCodec {
         var translation: String? = null
         var transcription = ""
         var weight = WEIGHT_START
-        fields {
-            when (it) {
-                "english" -> english = optionalString()
-                "source" -> source = optionalString()
-                "russian" -> russian = optionalString()
-                "translation" -> translation = optionalString()
-                "transcription" -> transcription = optionalString().orEmpty()
-                "weight" -> if (peek() == JsonToken.NULL) nextNull() else {
+        // Fixed field set: track duplicates without allocating a HashSet per card.
+        var seen = 0
+        beginObject()
+        while (hasNext()) {
+            val key = nextName()
+            val bit = when (key) {
+                "english" -> 1
+                "source" -> 2
+                "russian" -> 4
+                "translation" -> 8
+                "transcription" -> 16
+                "weight" -> 32
+                else -> unknown()
+            }
+            require(seen and bit == 0) { "Duplicate JSON field: $key" }
+            seen = seen or bit
+            when (bit) {
+                1 -> english = optionalString()
+                2 -> source = optionalString()
+                4 -> russian = optionalString()
+                8 -> translation = optionalString()
+                16 -> transcription = optionalString().orEmpty()
+                32 -> if (peek() == JsonToken.NULL) nextNull() else {
                     require(peek() == JsonToken.NUMBER)
                     weight = nextDouble()
                     require(weight.isFinite())
                 }
-                else -> unknown()
             }
         }
+        endObject()
         fun alias(a: String?, b: String?): String {
             require(a == null || b == null || a == b) { "Conflicting word fields" }
             return requireNotNull(a ?: b)
@@ -159,12 +174,22 @@ internal object WordListCodec {
 
     fun encode(lists: List<StoredList>, out: Writer) {
         val ids = hashSetOf<Int>()
+        val json = gson.newJsonWriter(out)
+        json.beginObject().name("schemaVersion").value(VERSION.toLong()).name("lists").beginArray()
         for (list in lists) {
             require(list.id > 0 && list.id < Int.MAX_VALUE && ids.add(list.id))
             require(list.distributionMode in modes)
-            require(list.words.all { it.weight.isFinite() && it.weight > 0.0 })
+            json.beginObject().name("id").value(list.id.toLong()).name("name").value(list.name)
+                .name("words").beginArray()
+            for (word in list.words) {
+                require(word.weight.isFinite() && word.weight > 0.0)
+                json.beginObject().name("english").value(word.english).name("russian").value(word.russian)
+                    .name("transcription").value(word.transcription).name("weight").value(word.weight).endObject()
+            }
+            json.endArray().name("distributionMode").value(list.distributionMode)
+                .name("sourceLang").value(list.sourceLang).name("targetLang").value(list.targetLang).endObject()
         }
-        gson.toJson(StoredLists(VERSION, lists), StoredLists::class.java, out)
+        json.endArray().endObject()
     }
 
     private fun JsonReader.optionalString(): String? =

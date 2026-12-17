@@ -3,7 +3,8 @@ package io.github.Is.Dirbas
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
-import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
+import java.io.Reader
 import java.io.InputStream
 
 internal const val PORTABLE_LIMIT = 8 * 1024 * 1024
@@ -25,22 +26,42 @@ internal fun requireDictionaryLanguages(source: String, target: String) {
     require(source.isNotBlank() && target.isNotBlank()) { "У списка должны быть указаны оба языка." }
 }
 
+internal fun InputStream.readPortable(limit: Int = PORTABLE_LIMIT): PortableWordList =
+    parsePortable(BoundedPortableInput(this, limit).strictUtf8Reader())
 
-internal fun InputStream.readPortable(limit: Int = PORTABLE_LIMIT): PortableWordList {
-    val bytes = ByteArrayOutputStream()
-    val buffer = ByteArray(8192)
-    while (true) {
-        val n = read(buffer, 0, minOf(buffer.size, limit - bytes.size() + 1))
-        if (n < 0) break
-        require(n > 0 && n <= limit - bytes.size()) { "Файл больше 8 МиБ" }
-        bytes.write(buffer, 0, n)
+/** Count bytes as the strict UTF-8 decoder requests them, probing once past the boundary. */
+private class BoundedPortableInput(source: InputStream, private val limit: Int) : FilterInputStream(source) {
+    private var remaining = limit
+
+    init { require(limit >= 0) }
+
+    override fun read(): Int {
+        val value = `in`.read()
+        if (value >= 0) {
+            require(remaining > 0) { "Файл больше 8 МиБ" }
+            remaining--
+        }
+        return value
     }
-    return WordListCodec.decodePortable(bytes.toByteArray().decodeToString(throwOnInvalidSequence = true))
+
+    override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
+        if (count == 0) return 0
+        val requested = if (remaining < count) remaining + 1 else count
+        val n = `in`.read(buffer, offset, requested)
+        if (n > 0) {
+            require(n <= remaining) { "Файл больше 8 МиБ" }
+            remaining -= n
+        }
+        require(n != 0) { "Не удалось прочитать файл" }
+        return n
+    }
 }
 
+internal fun parsePortable(text: String): PortableWordList = parsePortable(text.reader())
+
 // Read one record at a time so tiny invalid records cannot inflate a huge JSON tree.
-internal fun parsePortable(text: String): PortableWordList {
-    val input = JsonReader(text.reader()).apply { strictness = Strictness.STRICT }
+private fun parsePortable(reader: Reader): PortableWordList {
+    val input = JsonReader(reader).apply { strictness = Strictness.STRICT }
     fun fields(onField: (String) -> Unit) {
         input.beginObject()
         val seen = hashSetOf<String>()

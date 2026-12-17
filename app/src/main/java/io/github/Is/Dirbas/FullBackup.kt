@@ -45,7 +45,11 @@ internal fun inspectBackup(lists: List<StoredList>): BackupInspection {
             }
         }
         if (!needsWeightFix) list else list.copy(words = list.words.map {
-            it.copy(weight = if (it.weight.isFinite()) it.weight.coerceIn(WEIGHT_MIN, WEIGHT_MAX) else WEIGHT_START)
+            when {
+                it.weight in WEIGHT_MIN..WEIGHT_MAX -> it
+                it.weight.isFinite() -> it.copy(weight = it.weight.coerceIn(WEIGHT_MIN, WEIGHT_MAX))
+                else -> it.copy(weight = WEIGHT_START)
+            }
         })
     }
     return BackupInspection(prepared, words, oversized, incomplete, languages, weights)

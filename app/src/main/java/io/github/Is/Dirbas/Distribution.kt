@@ -1,5 +1,6 @@
 package io.github.Is.Dirbas
 
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import kotlin.random.Random
 
 /**
@@ -28,7 +29,7 @@ fun adjustWeightOnAnswer(word: Word, correct: Boolean) {
 }
 
 /**
- * Относительный вес слова для взвешенной рулетки в [pickNextWord].
+ * Относительный вес слова для взвешенной рулетки в [pickNextIndex].
  * PROGRESSIVE использует `rank` (позиция с 1). Два случая:
  *  - `total < 90` - фиксированные «полки» 1.0 / 0.5 / 0.25;
  *  - `total >= 90` - доли, дающие сумму ≈ 100 независимо от total,
@@ -42,52 +43,86 @@ fun computeEffectiveWeight(rank: Int, total: Int, mode: DistributionMode, word: 
         DistributionMode.ADAPTIVE -> word.weight.coerceAtLeast(WEIGHT_MIN)
         DistributionMode.ONE_TIME -> 1.0
 
-        DistributionMode.PROGRESSIVE -> {
-            if (total >= 90) {
-                when (rank) {
-                    in 1..30 -> 60.0 / 30.0
-                    in 31..60 -> 20.0 / 30.0
-                    // coerceAtLeast(1) — защита от деления на 0 на границе total == 60.
-                    else -> 20.0 / (total - 60).coerceAtLeast(1)
-                }
-            } else {
-                when (rank) {
-                    in 1..30 -> 1.0
-                    in 31..60 -> 0.5
-                    else -> 0.25
-                }
-            }
-        }
+        DistributionMode.PROGRESSIVE -> progressiveWeight(rank, total)
+    }
+}
+
+private fun progressiveWeight(rank: Int, total: Int): Double = when {
+    rank <= 30 -> if (total >= 90) 2.0 else 1.0
+    rank <= 60 -> if (total >= 90) 20.0 / 30.0 else 0.5
+    else -> if (total >= 90) 20.0 / (total - 60) else 0.25
+}
+
+/** There are always at most three contiguous ranks with equal weight. */
+private fun pickProgressiveIndex(size: Int, excluded: Int, random: Random): Int {
+    fun count(start: Int, end: Int) = end - start - if (excluded in start until end) 1 else 0
+    val firstEnd = minOf(30, size)
+    val secondEnd = minOf(60, size)
+    val firstWeight = progressiveWeight(1, size)
+    val secondWeight = progressiveWeight(31, size)
+    val thirdWeight = progressiveWeight(61, size)
+    val first = count(0, firstEnd) * firstWeight
+    val second = count(firstEnd, secondEnd) * secondWeight
+    val third = count(secondEnd, size) * thirdWeight
+    val roll = random.nextDouble() * (first + second + third)
+
+    fun indexIn(start: Int, end: Int, weight: Double, draw: Double): Int {
+        val offset = (kotlin.math.ceil(draw / weight).toInt() - 1).coerceIn(0, count(start, end) - 1)
+        val index = start + offset
+        return if (excluded in start until end && index >= excluded) index + 1 else index
+    }
+    return when {
+        first > 0.0 && roll <= first -> indexIn(0, firstEnd, firstWeight, roll)
+        second > 0.0 && (roll <= first + second || third == 0.0) ->
+            indexIn(firstEnd, secondEnd, secondWeight, roll - first)
+        third > 0.0 -> indexIn(secondEnd, size, thirdWeight, roll - first - second)
+        else -> indexIn(0, firstEnd, firstWeight, roll) // Protect against rounding at the upper end.
     }
 }
 
 /**
- * Выбирает следующее слово. `word === previousWord` - по ссылке, не по
- * значению: два слова с одинаковым текстом — разные объекты, исключаем
- * только тот, что реально был на экране.
+ * Select by position: a session already knows the previous index and does not need
+ * to search for the selected card afterwards. Identical text on another card is allowed.
  */
+internal fun pickNextIndex(
+    words: List<Word>,
+    mode: DistributionMode,
+    previousIndex: Int = -1,
+    random: Random = Random.Default
+): Int {
+    val size = words.size
+    if (size <= 1) return size - 1
+    val excluded = previousIndex.takeIf { it in 0 until size } ?: -1
+    fun uniform(): Int {
+        val draw = random.nextInt(if (excluded < 0) size else size - 1)
+        return if (excluded >= 0 && draw >= excluded) draw + 1 else draw
+    }
+
+    // PILE needs just one uniform draw. ONE_TIME uses a separate shuffled queue in TrainingRound.
+    if (mode == DistributionMode.PILE || mode == DistributionMode.ONE_TIME) return uniform()
+    if (mode == DistributionMode.PROGRESSIVE) return pickProgressiveIndex(size, excluded, random)
+
+    // SnapshotStateList.toList() exposes its existing immutable backing list.
+    // Read the list state once instead of once per card and per pass.
+    val cards = if (words is SnapshotStateList<Word>) words.toList() else words
+    var totalWeight = 0.0
+    for (index in 0 until size) {
+        if (index != excluded) totalWeight += cards[index].weight.coerceAtLeast(WEIGHT_MIN)
+    }
+    if (!totalWeight.isFinite() || totalWeight <= 0.0) return uniform()
+
+    var roll = random.nextDouble() * totalWeight
+    for (index in 0 until size) {
+        if (index == excluded) continue
+        roll -= cards[index].weight.coerceAtLeast(WEIGHT_MIN)
+        if (roll <= 0.0) return index
+    }
+    // Roundoff fallback still skips the previous card.
+    return if (excluded == size - 1) size - 2 else size - 1
+}
+
+/** Compatibility entry point for callers that have a card, not its position. */
 fun pickNextWord(list: WordList, previousWord: Word?): Word? {
-    if (list.words.isEmpty()) return null
-    // Одно слово — повторяем его же: иначе выбор невозможен.
-    if (list.words.size == 1) return list.words[0]
-
-    val candidates = mutableListOf<Pair<Word, Int>>()
-    for ((index, word) in list.words.withIndex()) {
-        if (word === previousWord) continue
-        candidates.add(word to (index + 1))
-    }
-
-    val weights = candidates.map { (word, rank) ->
-        computeEffectiveWeight(rank, list.words.size, list.distributionMode, word)
-    }
-    val totalWeight = weights.sum()
-    // Только при повреждённых данных (все веса 0). Откат на равномерный выбор.
-    if (totalWeight <= 0.0) return candidates.random().first
-
-    var roll = Random.nextDouble() * totalWeight
-    for (i in candidates.indices) {
-        roll -= weights[i]
-        if (roll <= 0.0) return candidates[i].first
-    }
-    return candidates.last().first // недостижимо, страховка от погрешностей double
+    val previousIndex = if (previousWord == null) -1 else list.words.indexOfFirst { it === previousWord }
+    return list.words.getOrNull(pickNextIndex(list.words, list.distributionMode, previousIndex))
 }

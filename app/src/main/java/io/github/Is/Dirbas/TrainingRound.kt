@@ -65,9 +65,10 @@ internal class TrainingRound private constructor(
 
     fun advance(token: Int, list: WordList) {
         if (turn != token || index < 0) return
-        val previous = list.words[index]
+        val previous = index
         turn++
-        index = if (order.isEmpty()) pick(list, previous) else order.getOrNull(turn) ?: -1
+        index = if (order.isEmpty()) pickNextIndex(list.words, list.distributionMode, previous)
+            else order.getOrNull(turn) ?: -1
         clear()
     }
 
@@ -75,15 +76,12 @@ internal class TrainingRound private constructor(
         result?.name.orEmpty(), grade?.spelling?.name.orEmpty(), grade?.translation?.name.orEmpty(), deadline)
 
     companion object {
-        private fun pick(list: WordList, previous: Word?): Int {
-            val word = pickNextWord(list, previous)
-            return list.words.indexOfFirst { it === word }
-        }
 
         fun start(list: WordList, reverse: Boolean): TrainingRound {
             val order = if (list.distributionMode == DistributionMode.ONE_TIME)
                 list.words.indices.shuffled().toIntArray() else intArrayOf()
-            return TrainingRound(order, order.firstOrNull() ?: pick(list, null), 0, reverse,
+            val first = order.firstOrNull() ?: pickNextIndex(list.words, list.distributionMode)
+            return TrainingRound(order, first, 0, reverse,
                 "", "", null, null, 0)
         }
 

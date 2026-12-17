@@ -53,21 +53,33 @@ private fun boundedLevenshtein(a: String, b: String, limit: Int): Int {
     val tooFar = limit + 1
     if (abs(a.length - b.length) > limit) return tooFar
 
+    // Common edges do not change edit distance. Use offsets rather than copying substrings.
+    var start = 0
+    var aEnd = a.length
+    var bEnd = b.length
+    while (start < aEnd && start < bEnd && a[start] == b[start]) start++
+    while (aEnd > start && bEnd > start && a[aEnd - 1] == b[bEnd - 1]) {
+        aEnd--
+        bEnd--
+    }
+    val rows = aEnd - start
+    val columns = bEnd - start
+    if (rows == 0 || columns == 0) return maxOf(rows, columns).coerceAtMost(tooFar)
     val width = 2 * limit + 1
     var previous = IntArray(width) { index ->
         val column = index - limit
-        if (column in 0..b.length) column else tooFar
+        if (column in 0..columns) column else tooFar
     }
     var current = IntArray(width)
-    for (i in 1..a.length) {
+    for (i in 1..rows) {
         current.fill(tooFar)
         var smallest = tooFar
-        for (j in maxOf(0, i - limit)..minOf(b.length, i + limit)) {
+        for (j in maxOf(0, i - limit)..minOf(columns, i + limit)) {
             val index = j - i + limit
             val distance = if (j == 0) i else {
                 val deletion = if (index + 1 < width) previous[index + 1] + 1 else tooFar
                 val insertion = if (index > 0) current[index - 1] + 1 else tooFar
-                val diagonal = previous[index] + if (a[i - 1] == b[j - 1]) 0 else 1
+                val diagonal = previous[index] + if (a[start + i - 1] == b[start + j - 1]) 0 else 1
                 minOf(deletion, insertion, diagonal, tooFar)
             }
             current[index] = distance
@@ -78,7 +90,7 @@ private fun boundedLevenshtein(a: String, b: String, limit: Int): Int {
         previous = current
         current = swap
     }
-    return previous[b.length - a.length + limit]
+    return previous[columns - rows + limit]
 }
 
 /** Проверяет, является ли ввод опечаткой (допустимое количество ошибок). */

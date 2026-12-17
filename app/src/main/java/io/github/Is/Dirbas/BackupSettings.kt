@@ -21,7 +21,17 @@ import java.util.Locale
 internal fun BackupActions(storageError: String? = null) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    var enabled by remember { mutableStateOf(DirbasBackups.enabled(context)) }
+    var enabled by remember { mutableStateOf<Boolean?>(null) }
+    var initialBackupStatus by remember { mutableStateOf("") }
+    LaunchedEffect(context, storageError) {
+        if (storageError == null) {
+            val setup = withContext(Dispatchers.IO) {
+                DirbasBackups.enabled(context) to DirbasBackups.configuredStatus(context)
+            }
+            initialBackupStatus = setup.second
+            enabled = setup.first
+        }
+    }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<BackupInspection?>(null) }
@@ -57,11 +67,15 @@ internal fun BackupActions(storageError: String? = null) {
     }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null && WordListRepository.storageError == null) {
-            note = try {
-                DirbasBackups.configure(context, uri)
-                enabled = true
-                null
-            } catch (_: Exception) { "Не удалось сохранить доступ к папке." }
+            busy = true
+            scope.launch {
+                note = try {
+                    DirbasBackups.configure(context, uri)
+                    enabled = true
+                    null
+                } catch (_: Exception) { "Не удалось сохранить доступ к папке." }
+                finally { busy = false }
+            }
         }
     }
 
@@ -74,14 +88,21 @@ internal fun BackupActions(storageError: String? = null) {
                 val stamp = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date())
                 create.launch("Dirbas-backup-$stamp.json")
             }) { Text("Сохранить полную копию") }
-            OutlinedButton(enabled = !busy, onClick = { folder.launch(null) }) {
-                Text(if (enabled) "Сменить папку автокопий" else "Выбрать папку для автокопий")
+            OutlinedButton(enabled = !busy && enabled != null, onClick = { folder.launch(null) }) {
+                Text(if (enabled == true) "Сменить папку автокопий" else "Выбрать папку для автокопий")
             }
-            if (enabled) {
-                Text(DirbasBackups.configuredStatus(context))
-                TextButton(onClick = { DirbasBackups.disable(context); enabled = false }) {
-                    Text("Отключить автокопии")
-                }
+            if (enabled == true) {
+                Text(DirbasBackups.status ?: initialBackupStatus)
+                TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            DirbasBackups.disable(context)
+                            enabled = false
+                        } catch (_: Exception) { note = "Не удалось отключить автокопии." }
+                        finally { busy = false }
+                    }
+                }) { Text("Отключить автокопии") }
             }
         }
         if (emergency) {

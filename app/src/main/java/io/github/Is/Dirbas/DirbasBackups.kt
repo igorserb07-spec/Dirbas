@@ -60,33 +60,37 @@ internal object DirbasBackups {
         else "Последняя автокопия: ${SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(time))}"
     } else "Автокопии выключены."
 
-    fun configure(context: Context, uri: Uri) {
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        context.contentResolver.takePersistableUriPermission(uri, flags)
-        val preferences = preferences(context)
-        val previous = preferences.getString("tree", null)
-        if (previous != uri.toString()) {
-            preferences.edit().clear().putString("tree", uri.toString())
-                .putString("generation", UUID.randomUUID().toString()).apply()
-            previous?.let {
-                runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(it), flags) }
+    suspend fun configure(context: Context, uri: Uri) {
+        withContext(Dispatchers.IO) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            context.contentResolver.takePersistableUriPermission(uri, flags)
+            val preferences = preferences(context)
+            val previous = preferences.getString("tree", null)
+            if (previous != uri.toString()) {
+                preferences.edit().clear().putString("tree", uri.toString())
+                    .putString("generation", UUID.randomUUID().toString()).apply()
+                previous?.let {
+                    runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(it), flags) }
+                }
             }
+            withContext(Dispatchers.Main) { status = "Сохраняю автокопию…" }
+            enqueueJob(context) { WordListRepository.snapshotInBackground() }
         }
-        status = "Сохраняю автокопию…"
-        enqueueJob(context) { WordListRepository.snapshotInBackground() }
     }
 
-    fun disable(context: Context) {
-        val preferences = preferences(context)
-        val tree = preferences.getString("tree", null)
-        preferences.edit().clear().apply()
-        if (tree != null) runCatching {
-            context.contentResolver.releasePersistableUriPermission(
-                Uri.parse(tree),
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
+    suspend fun disable(context: Context) {
+        withContext(Dispatchers.IO) {
+            val preferences = preferences(context)
+            val tree = preferences.getString("tree", null)
+            preferences.edit().clear().apply()
+            if (tree != null) runCatching {
+                context.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(tree),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
         }
-        status = null // Documents remain in the user's folder.
+        withContext(Dispatchers.Main) { status = null } // Documents remain in the user's folder.
     }
 
     fun enqueue(context: Context, snapshot: List<StoredList>) = enqueueJob(context) { snapshot }

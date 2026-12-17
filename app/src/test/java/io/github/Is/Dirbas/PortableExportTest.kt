@@ -2,10 +2,19 @@ package io.github.Is.Dirbas
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
 
 class PortableExportTest {
     private val word = PortableWord("Grüße", "Приветствие", "[ˈɡʁyːsə]")
     private val list = PortableWordList("Немецкий", listOf(word), "de", "ru")
+
+    private fun encodePortable(value: PortableWordList, limit: Int = PORTABLE_LIMIT): ByteArray {
+        val prepared = PreparedPortable.from(value, limit)
+        val sink = ByteArrayOutputStream()
+        assertTrue(prepared.writeVerified({ sink }, { sink.toByteArray().inputStream() }))
+        return sink.toByteArray().also { assertEquals(it.size, prepared.byteCount) }
+    }
 
     @Test fun exportImportRoundTripKeepsLanguagesAndTranscription() {
         assertEquals(list, encodePortable(list).inputStream().readPortable())
@@ -58,5 +67,28 @@ class PortableExportTest {
         val filename = portableFileName(emoji.repeat(100))
         assertEquals(emoji.repeat(60) + ".json", filename)
         assertTrue(filename.toByteArray().size <= 255)
+    }
+
+    @Test fun preparedSnapshotIsStableAndRejectsCorruptReadback() {
+        val originalWords = mutableListOf(word)
+        val prepared = PreparedPortable.from(list.copy(words = originalWords))
+        originalWords[0] = word.copy(translation = "Замена")
+        val sink = ByteArrayOutputStream()
+        val oneByteAtATime = {
+            object : FilterInputStream(sink.toByteArray().inputStream()) {
+                override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, minOf(1, len))
+            }
+        }
+        assertTrue(prepared.writeVerified({ sink }, oneByteAtATime))
+        val expected = sink.toByteArray()
+        assertEquals(list, expected.inputStream().readPortable())
+
+        for (mismatch in listOf(
+            expected.copyOf().also { it[0] = '['.code.toByte() },
+            expected.copyOf(expected.size - 1),
+            expected + byteArrayOf(32)
+        )) {
+            assertFalse(prepared.writeVerified({ ByteArrayOutputStream() }, { mismatch.inputStream() }))
+        }
     }
 }

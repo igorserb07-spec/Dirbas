@@ -17,7 +17,7 @@ import android.net.Uri
  */
 
 object WordListIO {
-    internal data class PreparedExport(val filename: String, val bytes: ByteArray)
+    internal data class PreparedExport(val filename: String, val document: PreparedPortable)
 
     internal fun prepareExport(list: WordList): PreparedExport {
         val view = androidx.compose.runtime.snapshots.Snapshot.takeSnapshot()
@@ -32,12 +32,12 @@ object WordListIO {
                 )
             }
         } finally { view.dispose() }
-        return PreparedExport(portableFileName(portable.name), encodePortable(portable))
+        return PreparedExport(portableFileName(portable.name), PreparedPortable.from(portable))
     }
 
     internal fun exportToUri(context: Context, export: PreparedExport, uri: Uri): Boolean {
         val resolver = context.contentResolver
-        return writeVerified(export.bytes, { resolver.openOutputStream(uri, "wt") }, { resolver.openInputStream(uri) })
+        return export.document.writeVerified({ resolver.openOutputStream(uri, "wt") }, { resolver.openInputStream(uri) })
     }
 
     fun importFromUri(context: Context, uri: Uri): PortableWordList? = try {
