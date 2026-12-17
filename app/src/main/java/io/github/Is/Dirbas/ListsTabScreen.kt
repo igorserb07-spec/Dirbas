@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -132,14 +133,11 @@ fun ListsOverview(
             Spacer(Modifier.height(16.dp))
 
             if (lists.isEmpty()) {
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("Списков пока нет.\nНажмите «+», чтобы создать первый.", fontSize = 15.sp, textAlign = TextAlign.Center)
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 88.dp)) {
                     itemsIndexed(lists, key = { _, list -> list.id }) { _, list ->
                         val isSelected = list.id == selectedListId
                         Card(
@@ -163,15 +161,14 @@ fun ListsOverview(
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Button(
-                onClick = { showCreateDialog = true },
-                modifier = Modifier.align(Alignment.End)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Создать список")
-            }
+        }
+
+        FloatingActionButton(
+            onClick = { showCreateDialog = true },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+                .border(2.dp, MaterialTheme.colorScheme.onPrimaryContainer, FloatingActionButtonDefaults.shape)
+        ) {
+            Icon(Icons.Default.Add, contentDescription = "Создать список")
         }
     }
 
