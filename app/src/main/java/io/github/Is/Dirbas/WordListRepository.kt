@@ -1,5 +1,7 @@
 package io.github.Is.Dirbas
 
+import io.github.Is.Dirbas.data.backup.backupService
+
 import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -10,22 +12,22 @@ import java.io.File
 import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.*
 
-object WordListRepository {
+object WordListRepository : ListRepository {
     private lateinit var storage: WordListStorage
     private var initialized = false
     private lateinit var appContext: Context
     private val items = mutableStateListOf<WordList>()
-    val lists: List<WordList> get() = items
+    override val lists: List<WordList> get() = items
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val saves = SnapshotWriter(scope, onFailure = { error ->
         Log.e("Dirbas", "Word lists could not be saved", error)
         hasUnsavedChanges = true
-        storageError = "Не удалось сохранить последние изменения. Они пока в памяти. Освободите место и повторите сохранение или сохраните аварийную копию. Не закрывайте Dirbas до этого."
+        storageError = appContext.getString(R.string.storage_save_error)
     }) {
         val data = snapshotInBackground()
         withContext(Dispatchers.IO) {
             storage.save(data)
-            DirbasBackups.enqueue(appContext, data)
+            backupService.enqueue(appContext, data)
         }
     }
     var busy by mutableStateOf(true)
@@ -80,8 +82,7 @@ object WordListRepository {
             }
         } catch (e: Exception) {
             Log.e("Dirbas", "Word lists could not be loaded", e)
-            storageError = "Не удалось прочитать списки. Файл не перезаписан. " +
-                "Не очищайте данные приложения. Если файл создан новой версией Dirbas, обновите приложение."
+            storageError = appContext.getString(R.string.storage_read_error)
         } finally {
             busy = false
         }
@@ -94,23 +95,23 @@ object WordListRepository {
         saves.changed(delayed)
     }
 
-    fun add(list: WordList) = change { items.add(0, list) }
-    fun remove(list: WordList) = change { items.remove(list) }
-    fun rename(list: WordList, name: String) = change(true) { list.name = name }
-    fun mode(list: WordList, mode: DistributionMode) = change { list.distributionMode = mode }
-    fun reset(list: WordList) = change { list.words.forEach { it.weight = WEIGHT_START } }
-    fun answer(word: Word, correct: Boolean) = change { adjustWeightOnAnswer(word, correct) }
-    fun insert(list: WordList, word: Word) = change {
+    override fun add(list: WordList) = change { items.add(0, list) }
+    override fun remove(list: WordList) = change { items.remove(list) }
+    override fun rename(list: WordList, name: String) = change(true) { list.name = name }
+    override fun mode(list: WordList, mode: DistributionMode) = change { list.distributionMode = mode }
+    override fun reset(list: WordList) = change { list.words.forEach { it.weight = WEIGHT_START } }
+    override fun answer(word: Word, correct: Boolean) = change { adjustWeightOnAnswer(word, correct) }
+    override fun insert(list: WordList, word: Word) = change {
         if (list.words.size < MAX_WORDS_PER_LIST) list.words.add(0, word)
     }
-    fun edit(list: WordList, word: Word, replacement: Word?) = change {
+    override fun edit(list: WordList, word: Word, replacement: Word?) = change {
         val index = list.words.indexOfFirst { it === word }
         if (index >= 0) {
             if (replacement == null) list.words.removeAt(index) else list.words[index] = replacement
         }
     }
 
-    fun flush() = saves.flush()
+    override fun flush() = saves.flush()
 
     private fun snapshot(): List<StoredList> = lists.map { list ->
         StoredList(list.id, list.name, list.words.map {
@@ -140,11 +141,11 @@ object WordListRepository {
                 saves.markRecovered()
                 hasUnsavedChanges = false
                 storageError = null
-                withContext(Dispatchers.IO) { DirbasBackups.enqueue(appContext, restored) }
+                withContext(Dispatchers.IO) { backupService.enqueue(appContext, restored) }
                 val added = restored.size - countBefore
-                report(if (added > 0) "Добавлено списков: $added." else "Новых списков нет.")
+                report(if (added > 0) appContext.getString(R.string.storage_added_count, added) else appContext.getString(R.string.storage_added_none))
             } catch (_: Exception) {
-                report("Восстановить списки не удалось. Проверьте свободное место.")
+                report(appContext.getString(R.string.storage_restore_error))
             } finally { busy = false }
         }
     }
@@ -169,9 +170,9 @@ object WordListRepository {
         }
     }
 
-    fun getById(id: Int): WordList? = lists.find { it.id == id }
+    override fun getById(id: Int): WordList? = lists.find { it.id == id }
 
-    fun nextId(): Int {
+    override fun nextId(): Int {
         val largest = lists.maxOfOrNull { it.id } ?: 0
         if (largest < Int.MAX_VALUE - 1) return largest + 1
         val ids = lists.mapTo(hashSetOf()) { it.id }

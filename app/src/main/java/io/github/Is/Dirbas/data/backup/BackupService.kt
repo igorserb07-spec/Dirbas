@@ -1,4 +1,7 @@
-package io.github.Is.Dirbas
+package io.github.Is.Dirbas.data.backup
+
+import io.github.Is.Dirbas.*
+import io.github.Is.Dirbas.R
 
 import android.content.Context
 import android.content.Intent
@@ -20,7 +23,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-internal object DirbasBackups {
+internal class BackupService {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = Channel<Job>(Channel.CONFLATED)
@@ -36,11 +39,11 @@ internal object DirbasBackups {
                 if (prefs.getString("generation", null) != job.generation) continue
                 val message = try {
                     writeAutomatic(job)
-                    "Последняя автокопия: ${SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date())}"
+                    job.context.getString(R.string.backup_auto_latest, SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date()))
                 } catch (_: BackupSizeException) {
-                    "Автокопия не создана: полная копия больше 32 МиБ."
+                    job.context.getString(R.string.backup_auto_large)
                 } catch (_: Exception) {
-                    "Автокопию записать не удалось. Проверьте папку или сохраните файл вручную."
+                    job.context.getString(R.string.backup_auto_failed)
                 }
                 withContext(Dispatchers.Main) {
                     if (prefs.getString("generation", null) == job.generation) status = message
@@ -56,11 +59,11 @@ internal object DirbasBackups {
 
     fun configuredStatus(context: Context) = status ?: if (enabled(context)) {
         val time = preferences(context).getLong("last", 0L)
-        if (time == 0L) "Автокопии ещё нет."
-        else "Последняя автокопия: ${SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(time))}"
-    } else "Автокопии выключены."
+        if (time == 0L) context.getString(R.string.backup_auto_none)
+        else context.getString(R.string.backup_auto_latest, SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(time)))
+    } else context.getString(R.string.backup_auto_off)
 
-    suspend fun configure(context: Context, uri: Uri) {
+    suspend fun configure(context: Context, uri: Uri, snapshot: suspend () -> List<StoredList>) {
         withContext(Dispatchers.IO) {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             context.contentResolver.takePersistableUriPermission(uri, flags)
@@ -73,8 +76,8 @@ internal object DirbasBackups {
                     runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(it), flags) }
                 }
             }
-            withContext(Dispatchers.Main) { status = "Сохраняю автокопию…" }
-            enqueueJob(context) { WordListRepository.snapshotInBackground() }
+            withContext(Dispatchers.Main) { status = context.getString(R.string.backup_auto_saving) }
+            enqueueJob(context, snapshot)
         }
     }
 
@@ -140,3 +143,5 @@ internal object DirbasBackups {
             .putLong("last", System.currentTimeMillis()).commit()
     }
 }
+
+internal val backupService = BackupService()

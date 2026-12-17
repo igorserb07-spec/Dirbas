@@ -1,8 +1,6 @@
 package io.github.Is.Dirbas
 
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.runtime.saveable.rememberSaveable
 
 /** Keep only indices in saved state, including for duplicate cards. */
 internal class TrainingRound private constructor(
@@ -105,20 +103,4 @@ internal fun WordList.trainingKey(dictation: Boolean): String {
         hash = hash * 31 + word.transcription.orEmpty().hashCode()
     }
     return "$id/$sourceLang/$targetLang/$distributionMode/$dictation/${words.size}/$hash"
-}
-
-@Composable
-internal fun rememberTraining(list: WordList?, dictation: Boolean): MutableState<TrainingRound?> {
-    val key = remember(list, list?.words?.toList(), list?.distributionMode, dictation) {
-        list?.trainingKey(dictation)
-    }
-    // Inputs invalidate a live session. Check the saved key separately after process recreation.
-    val saver = listSaver<MutableState<TrainingRound?>, Any>(
-        save = { state -> state.value?.let { listOf(key.orEmpty()) + it.save() }.orEmpty() },
-        restore = { data ->
-            if (key == null || data.firstOrNull() != key) null
-            else mutableStateOf<TrainingRound?>(TrainingRound.restore(data.drop(1)))
-        }
-    )
-    return rememberSaveable(key, saver = saver) { mutableStateOf<TrainingRound?>(null) }
 }

@@ -1,4 +1,9 @@
-package io.github.Is.Dirbas
+package io.github.Is.Dirbas.ui.training
+
+import androidx.compose.ui.res.stringResource
+
+import io.github.Is.Dirbas.*
+import io.github.Is.Dirbas.R
 
 import androidx.activity.compose.BackHandler
 import android.os.SystemClock
@@ -27,29 +32,29 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun TrainingTabScreen(
-    training: MutableState<TrainingRound?>,
-    selectedListId: Int?,
+    model: TrainingViewModel,
+    list: WordList?,
+    trainingKey: String?,
     autoAdvance: Boolean,
     audioDictation: Boolean,
     onAudioDictationChange: (Boolean) -> Unit,
     reverseMode: Boolean,
     onReverseModeChange: (Boolean) -> Unit
 ) {
-    val list = selectedListId?.let(WordListRepository::getById)
-    if (list == null) {
+    if (list == null || trainingKey == null) {
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text("Сначала выберите список во вкладке «Списки»", textAlign = TextAlign.Center)
+            Text(stringResource(R.string.training_choose_list), textAlign = TextAlign.Center)
         }
         return
     }
 
-    val session = training.value
+    val session = model.current(trainingKey)
     val dictationSource = dictationUsesSource(list.sourceLang, list.targetLang)
     val dictationLanguage = if (dictationSource) list.sourceLang else list.targetLang
     val dictationSpeech = if (audioDictation) rememberDeviceSpeech(offlineOnly = true, languageTag = dictationLanguage) else null
     if (session != null) {
-        TrainingProcess(list, autoAdvance, dictationSource, dictationSpeech, session, onReverseModeChange) {
-            training.value = null
+        TrainingProcess(model, list, autoAdvance, dictationSource, dictationSpeech, session, onReverseModeChange) {
+            model.finish()
         }
     } else {
         StartTrainingScreen(
@@ -57,7 +62,7 @@ internal fun TrainingTabScreen(
             dictationLanguage = dictationLanguage,
             dictationSpeech = dictationSpeech,
             onAudioDictationChange = onAudioDictationChange,
-            onStart = { training.value = TrainingRound.start(list, reverseMode) }
+            onStart = { model.start(trainingKey, list, reverseMode) }
         )
     }
 }
@@ -76,7 +81,7 @@ internal fun StartTrainingScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
     ) {
         Text(list.name, style = MaterialTheme.typography.headlineLarge, textAlign = TextAlign.Center)
-        Text("Слов в списке: ${list.words.size}")
+        Text(stringResource(R.string.training_list_size, list.words.size))
 
         Card(Modifier.fillMaxWidth()) {
             Row(
@@ -85,23 +90,23 @@ internal fun StartTrainingScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Аудиодиктант", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.training_dictation), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Прослушайте слово, запишите его и введите перевод. " +
-                            "Язык озвучки: ${speechLanguageName(dictationLanguage)}.",
+                        stringResource(R.string.training_dictation_help, speechLanguageName(dictationLanguage)),
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
+                val dictationLabel = stringResource(R.string.training_dictation)
                 Switch(
                     checked = dictationSpeech != null,
                     onCheckedChange = onAudioDictationChange,
-                    modifier = Modifier.semantics { contentDescription = "Аудиодиктант" }
+                    modifier = Modifier.semantics { contentDescription = dictationLabel }
                 )
             }
         }
 
         if (dictationSpeech != null && !dictationSpeech.ready) {
-            Text(dictationSpeech.error ?: "Проверяем, установлен ли офлайн-голос…",
+            Text(dictationSpeech.error ?: stringResource(R.string.training_offline_check),
                 color = if (dictationSpeech.error != null) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -110,17 +115,18 @@ internal fun StartTrainingScreen(
             enabled = list.words.isNotEmpty() && (dictationSpeech == null || dictationSpeech.ready),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Начать тренировку")
+            Text(stringResource(R.string.training_start))
         }
 
         if (list.words.isEmpty()) {
-            Text("Список пуст. Добавьте слова во вкладке «Списки».", textAlign = TextAlign.Center)
+            Text(stringResource(R.string.training_empty), textAlign = TextAlign.Center)
         }
     }
 }
 
 @Composable
 private fun TrainingProcess(
+    model: TrainingViewModel,
     list: WordList,
     autoAdvance: Boolean,
     dictationSource: Boolean,
@@ -150,9 +156,9 @@ private fun TrainingProcess(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
         ) {
-            Text("Тренировка завершена!", style = MaterialTheme.typography.headlineMedium)
-            Text("Вы прошли все слова в этом списке.")
-            Button(onClick = onStop, modifier = Modifier.fillMaxWidth()) { Text("Вернуться") }
+            Text(stringResource(R.string.training_done), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.training_done_info))
+            Button(onClick = onStop, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.common_return)) }
         }
         return
     }
@@ -189,21 +195,21 @@ private fun TrainingProcess(
             Text(list.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
             if (!audioDictation) {
                 IconButton(enabled = !graded, onClick = { if (session.swap(round)) onReverseModeChange(session.reverse) }) {
-                    Icon(Icons.Default.SwapHoriz, contentDescription = "Сменить направление")
+                    Icon(Icons.Default.SwapHoriz, contentDescription = stringResource(R.string.training_swap))
                 }
             }
         }
 
         if (audioDictation) {
-            Text("Аудиодиктант", style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.training_dictation), style = MaterialTheme.typography.headlineMedium)
             if (speech.ready) {
                 OutlinedButton(onClick = { speech.speak(spokenWord) }) {
                     Icon(Icons.Default.VolumeUp, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Прослушать слово")
+                    Text(stringResource(R.string.training_listen))
                 }
             } else if (speech.error == null) {
-                Text("Подготовка озвучки…")
+                Text(stringResource(R.string.training_voice_loading))
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -214,7 +220,7 @@ private fun TrainingProcess(
                     textAlign = TextAlign.Center
                 )
                 IconButton(enabled = speech.ready, onClick = { speech.speak(if (reverseMode) word.translation else word.source) }) {
-                    Icon(Icons.Default.VolumeUp, contentDescription = "Озвучить")
+                    Icon(Icons.Default.VolumeUp, contentDescription = stringResource(R.string.training_speak))
                 }
             }
             if (!reverseMode && !word.transcription.isNullOrBlank()) {
@@ -231,7 +237,7 @@ private fun TrainingProcess(
                 onValueChange = { if (session.result == null && session.turn == round) session.english = it },
                 enabled = graded || inputEnabled,
                 readOnly = graded,
-                label = { Text("Слово на слух") },
+                label = { Text(stringResource(R.string.training_spell)) },
                 modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = dictationKeyboard,
                 singleLine = true
@@ -242,7 +248,7 @@ private fun TrainingProcess(
             onValueChange = { if (session.result == null && session.turn == round && session.reverse == reverseMode) session.translation = it },
             enabled = graded || inputEnabled,
             readOnly = graded,
-            label = { Text(if (reverseMode && !audioDictation) "Слово (оригинал)" else "Перевод") },
+            label = { Text(if (reverseMode && !audioDictation) stringResource(R.string.training_source) else stringResource(R.string.word_translation)) },
             modifier = Modifier.fillMaxWidth(),
             keyboardOptions = if (audioDictation) dictationKeyboard else KeyboardOptions.Default,
             singleLine = true
@@ -250,26 +256,21 @@ private fun TrainingProcess(
 
         Button(
             onClick = {
-                if (session.result == null && session.turn == round && session.reverse == reverseMode) {
-                    val grade = if (audioDictation) {
-                        gradeDictation(session.english, session.translation, spokenWord, translation)
-                    } else null
-                    val status = grade?.overall ?: gradeAnswer(session.translation, expected)
-                    if (session.submit(round, status, grade, SystemClock.elapsedRealtime())) {
-                        focus.clearFocus()
-                        WordListRepository.answer(word, status != AnswerStatus.WRONG)
-                    }
+                if (model.submit(session, round, reverseMode, word, expected,
+                        if (audioDictation) spokenWord to translation else null,
+                        SystemClock.elapsedRealtime())) {
+                    focus.clearFocus()
                 }
             },
             enabled = inputEnabled && translationInput.isNotBlank() &&
                 (!audioDictation || englishInput.isNotBlank()),
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Проверить") }
+        ) { Text(stringResource(R.string.training_check)) }
 
         val grade = session.grade
         if (audioDictation && grade != null) {
-            DictationFeedback("Слово на слух", grade.spelling, spokenWord)
-            DictationFeedback("Перевод", grade.translation, translation)
+            DictationFeedback(stringResource(R.string.training_spell), grade.spelling, spokenWord)
+            DictationFeedback(stringResource(R.string.word_translation), grade.translation, translation)
         } else {
             answerStatus?.let { AnswerFeedbackPanel(status = it, expected = expected) }
         }
@@ -278,9 +279,9 @@ private fun TrainingProcess(
             onClick = { goNext() },
             enabled = !audioDictation || speech.ready,
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Следующее слово") }
+        ) { Text(stringResource(R.string.training_next)) }
 
-        TextButton(onClick = onStop) { Text("Завершить тренировку") }
+        TextButton(onClick = onStop) { Text(stringResource(R.string.training_finish)) }
     }
 }
 
@@ -317,8 +318,9 @@ private val dictationKeyboard = KeyboardOptions(
     autoCorrectEnabled = false
 )
 
+@Composable
 private fun answerFeedback(status: AnswerStatus, expected: String): String = when (status) {
-    AnswerStatus.CORRECT -> "Правильно!"
-    AnswerStatus.TYPO -> "Опечатка, но засчитано ($expected)."
-    AnswerStatus.WRONG -> "Правильный ответ: $expected"
+    AnswerStatus.CORRECT -> stringResource(R.string.training_correct)
+    AnswerStatus.TYPO -> stringResource(R.string.training_typo, expected)
+    AnswerStatus.WRONG -> stringResource(R.string.training_wrong, expected)
 }

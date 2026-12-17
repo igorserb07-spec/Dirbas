@@ -10,19 +10,22 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import android.widget.Toast
 import androidx.compose.runtime.remember
 import androidx.compose.ui.text.style.TextAlign
 
 @Composable
-fun CatalogScreen(onBack: () -> Unit) {
+internal fun CatalogScreen(repository: ListRepository, onBack: () -> Unit) {
     BackHandler { onBack() }
     val context = LocalContext.current
+    val resources = LocalResources.current
 
     // Демо-данные. В будущем этот список будет приходить из сети (например, из API твоего вуза).
     val catalogCourses = remember {
@@ -32,14 +35,14 @@ fun CatalogScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
             }
-            Text("Каталог программ", fontSize = 22.sp)
+            Text(stringResource(R.string.catalog_programs), fontSize = 22.sp)
         }
 
         Spacer(Modifier.height(8.dp))
         Text(
-            "Здесь будут появляться официальные списки от вузов и языковых школ.",
+            stringResource(R.string.catalog_explanation),
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
         )
@@ -58,7 +61,7 @@ fun CatalogScreen(onBack: () -> Unit) {
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            "Автор: ${course.author}",
+                            stringResource(R.string.catalog_author, course.author),
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -72,12 +75,12 @@ fun CatalogScreen(onBack: () -> Unit) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Слов: ${course.words.size}", fontSize = 12.sp)
+                            Text(stringResource(R.string.list_size, course.words.size), fontSize = 12.sp)
 
                             Button(onClick = {
                                 // Логика скачивания: глубокое копирование, чтобы не изменить оригинал
                                 val newList = WordList(
-                                    id = WordListRepository.nextId(),
+                                    id = repository.nextId(),
                                     name = course.title,
                                     words = mutableStateListOf<Word>().apply {
                                         addAll(course.words.map { it.copy() })
@@ -85,16 +88,16 @@ fun CatalogScreen(onBack: () -> Unit) {
                                     sourceLang = course.sourceLang,
                                     targetLang = course.targetLang
                                 )
-                                WordListRepository.add(newList)
+                                repository.add(newList)
 
                                 Toast.makeText(
                                     context,
-                                    "Добавлено: ${course.title}",
+                                    resources.getString(R.string.catalog_added, course.title),
                                     Toast.LENGTH_SHORT
                                 ).show()
                                 onBack()
                             }) {
-                                Text("Скачать")
+                                Text(stringResource(R.string.catalog_download))
                             }
                         }
                     }

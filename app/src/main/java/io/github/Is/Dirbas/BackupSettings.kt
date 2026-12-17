@@ -1,5 +1,7 @@
 package io.github.Is.Dirbas
 
+import io.github.Is.Dirbas.data.backup.backupService
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -8,7 +10,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -20,13 +24,14 @@ import java.util.Locale
 @Composable
 internal fun BackupActions(storageError: String? = null) {
     val context = LocalContext.current.applicationContext
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var enabled by remember { mutableStateOf<Boolean?>(null) }
     var initialBackupStatus by remember { mutableStateOf("") }
     LaunchedEffect(context, storageError) {
         if (storageError == null) {
             val setup = withContext(Dispatchers.IO) {
-                DirbasBackups.enabled(context) to DirbasBackups.configuredStatus(context)
+                backupService.enabled(context) to backupService.configuredStatus(context)
             }
             initialBackupStatus = setup.second
             enabled = setup.first
@@ -44,10 +49,10 @@ internal fun BackupActions(storageError: String? = null) {
             scope.launch {
                 note = try {
                     val snapshot = WordListRepository.snapshotInBackground()
-                    withContext(Dispatchers.IO) { DirbasBackups.write(context, uri, snapshot) }
-                    "Копия проверена. Списков: ${snapshot.size}."
-                } catch (_: BackupSizeException) { "Полная копия превышает 32 МиБ. Файл не записан." }
-                catch (_: Exception) { "Не удалось записать или проверить копию." }
+                    withContext(Dispatchers.IO) { backupService.write(context, uri, snapshot) }
+                    resources.getString(R.string.backup_done, snapshot.size)
+                } catch (_: BackupSizeException) { resources.getString(R.string.backup_too_large_write) }
+                catch (_: Exception) { resources.getString(R.string.backup_write_failed) }
                 finally { busy = false }
             }
         }
@@ -57,10 +62,10 @@ internal fun BackupActions(storageError: String? = null) {
             busy = true
             scope.launch {
                 note = try {
-                    pending = withContext(Dispatchers.IO) { DirbasBackups.read(context, uri) }
+                    pending = withContext(Dispatchers.IO) { backupService.read(context, uri) }
                     null
-                } catch (_: BackupSizeException) { "Полная копия превышает 32 МиБ. Текущие списки не менялись." }
-                catch (_: Exception) { "Не удалось прочитать полный архив Dirbas. Текущие данные не менялись." }
+                } catch (_: BackupSizeException) { resources.getString(R.string.backup_too_large_read) }
+                catch (_: Exception) { resources.getString(R.string.backup_read_failed) }
                 finally { busy = false }
             }
         }
@@ -70,52 +75,51 @@ internal fun BackupActions(storageError: String? = null) {
             busy = true
             scope.launch {
                 note = try {
-                    DirbasBackups.configure(context, uri)
+                    backupService.configure(context, uri, WordListRepository::snapshotInBackground)
                     enabled = true
                     null
-                } catch (_: Exception) { "Не удалось сохранить доступ к папке." }
+                } catch (_: Exception) { resources.getString(R.string.backup_folder_failed) }
                 finally { busy = false }
             }
         }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Резервные копии списков", style = MaterialTheme.typography.titleLarge)
-        Text("Копия включает все списки, карточки, транскрипции, вес слов и настройки распределения. " +
-            "Выбирайте общую папку, например Documents/Dirbas, чтобы файлы остались после удаления приложения.")
+        Text(stringResource(R.string.backup_title), style = MaterialTheme.typography.titleLarge)
+        Text(stringResource(R.string.backup_summary))
         if (storageError == null) {
             OutlinedButton(enabled = !busy, onClick = {
                 val stamp = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date())
                 create.launch("Dirbas-backup-$stamp.json")
-            }) { Text("Сохранить полную копию") }
+            }) { Text(stringResource(R.string.backup_manual)) }
             OutlinedButton(enabled = !busy && enabled != null, onClick = { folder.launch(null) }) {
-                Text(if (enabled == true) "Сменить папку автокопий" else "Выбрать папку для автокопий")
+                Text(stringResource(if (enabled == true) R.string.backup_folder_change else R.string.backup_folder_select))
             }
             if (enabled == true) {
-                Text(DirbasBackups.status ?: initialBackupStatus)
+                Text(backupService.status ?: initialBackupStatus)
                 TextButton(enabled = !busy, onClick = {
                     busy = true
                     scope.launch {
                         try {
-                            DirbasBackups.disable(context)
+                            backupService.disable(context)
                             enabled = false
-                        } catch (_: Exception) { note = "Не удалось отключить автокопии." }
+                        } catch (_: Exception) { note = resources.getString(R.string.backup_auto_disable_failed) }
                         finally { busy = false }
                     }
-                }) { Text("Отключить автокопии") }
+                }) { Text(stringResource(R.string.backup_auto_disable)) }
             }
         }
         if (emergency) {
             Button(enabled = !busy && !retrying, onClick = WordListRepository::retrySave) {
-                Text(if (retrying) "Сохранение…" else "Повторить сохранение")
+                Text(stringResource(if (retrying) R.string.backup_retrying else R.string.backup_retry))
             }
             OutlinedButton(enabled = !busy && !retrying, onClick = {
                 val stamp = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date())
                 create.launch("Dirbas-emergency-$stamp.json")
-            }) { Text("Сохранить аварийную копию") }
+            }) { Text(stringResource(R.string.backup_emergency)) }
         }
         OutlinedButton(enabled = !busy && !retrying, onClick = { open.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) {
-            Text("Восстановить из полной копии")
+            Text(stringResource(R.string.backup_restore_file))
         }
         if (storageError != null) {
             fun openInternal(olderOnly: Boolean) {
@@ -125,15 +129,15 @@ internal fun BackupActions(storageError: String? = null) {
                         pending = withContext(Dispatchers.IO) {
                             WordListRepository.previousSnapshot(olderOnly)?.let(::inspectBackup)
                         }
-                        note = if (pending == null) "Внутренней копии не найдено." else null
+                        note = if (pending == null) resources.getString(R.string.backup_internal_missing) else null
                     } finally { busy = false }
                 }
             }
             TextButton(enabled = !busy && !retrying, onClick = { openInternal(false) }) {
-                Text("Найти предыдущую внутреннюю копию")
+                Text(stringResource(R.string.backup_internal_previous))
             }
             TextButton(enabled = !busy && !retrying, onClick = { openInternal(true) }) {
-                Text("Найти более старую копию")
+                Text(stringResource(R.string.backup_internal_older))
             }
         }
         note?.let { Text(it) }
@@ -142,19 +146,19 @@ internal fun BackupActions(storageError: String? = null) {
     pending?.let { inspection ->
         AlertDialog(
             onDismissRequest = { pending = null },
-            title = { Text(if (inspection.needsCompatibilityConfirmation) "Восстановить данные старого формата?" else "Восстановить списки?") },
+            title = { Text(if (inspection.needsCompatibilityConfirmation) resources.getString(R.string.backup_compat_title) else resources.getString(R.string.backup_restore_title)) },
             text = {
                 val message = buildString {
-                    append("Списков: ${inspection.lists.size}, карточек: ${inspection.totalWords}. ")
+                    append(resources.getString(R.string.backup_restore_count, inspection.lists.size, inspection.totalWords))
                     append(when {
-                        emergency -> "Несохранённые правки останутся. Отличающиеся версии списков хранятся отдельно."
-                        storageError == null -> "Текущие списки останутся. Совпадающие копии не добавятся."
-                        else -> "Если текущий файл не читается, Dirbas сохранит его отдельно перед восстановлением."
+                        emergency -> resources.getString(R.string.backup_restore_pending)
+                        storageError == null -> resources.getString(R.string.backup_restore_merge)
+                        else -> resources.getString(R.string.backup_restore_corrupt)
                     })
-                    if (inspection.oversizedLists > 0) append("\nСписков свыше 20 000 слов: ${inspection.oversizedLists}. Слова не будут удалены.")
-                    if (inspection.incompleteWords > 0) append("\nКарточек без слова или перевода: ${inspection.incompleteWords}. Их можно исправить после восстановления.")
-                    if (inspection.missingLanguagePairs > 0) append("\nСписков без заданного языка: ${inspection.missingLanguagePairs}. Данные останутся без изменений.")
-                    if (inspection.adjustedWeights > 0) append("\nВес карточек будет приведён к допустимому диапазону: ${inspection.adjustedWeights}.")
+                    if (inspection.oversizedLists > 0) append(resources.getString(R.string.backup_restore_oversize, inspection.oversizedLists))
+                    if (inspection.incompleteWords > 0) append(resources.getString(R.string.backup_restore_incomplete, inspection.incompleteWords))
+                    if (inspection.missingLanguagePairs > 0) append(resources.getString(R.string.backup_restore_lang, inspection.missingLanguagePairs))
+                    if (inspection.adjustedWeights > 0) append(resources.getString(R.string.backup_restore_weights, inspection.adjustedWeights))
                 }
                 Column(Modifier.verticalScroll(rememberScrollState())) { Text(message) }
             },
@@ -164,9 +168,9 @@ internal fun BackupActions(storageError: String? = null) {
                     WordListRepository.restore(inspection.lists) { message ->
                         android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                     }
-                }) { Text("Восстановить") }
+                }) { Text(stringResource(R.string.backup_restore)) }
             },
-            dismissButton = { TextButton(onClick = { pending = null }) { Text("Отмена") } }
+            dismissButton = { TextButton(onClick = { pending = null }) { Text(stringResource(R.string.common_cancel)) } }
         )
     }
 }

@@ -12,9 +12,9 @@ internal fun speechLanguageName(languageTag: String): String =
     Locale.forLanguageTag(languageTag).getDisplayName(Locale.forLanguageTag("ru"))
         .ifBlank { languageTag }.ifBlank { "Язык списка" }
 
-private fun unavailable(offlineOnly: Boolean, languageTag: String): String =
-    if (offlineOnly) "Нет офлайн-голоса для языка «${speechLanguageName(languageTag)}». Установите голос в настройках синтеза речи Android или выключите аудиодиктант."
-    else "Озвучка для этого языка недоступна."
+private fun unavailable(context: android.content.Context, offlineOnly: Boolean, languageTag: String): String =
+    if (offlineOnly) context.getString(R.string.speech_offline_missing, speechLanguageName(languageTag))
+    else context.getString(R.string.speech_unavailable)
 
 internal class DeviceSpeech {
     var ready by mutableStateOf(false)
@@ -25,14 +25,16 @@ internal class DeviceSpeech {
     private val main = Handler(Looper.getMainLooper())
     private var disposed = false
     private var request = 0L
+    private var playbackMessage: String? = null
 
     fun initialize(context: android.content.Context, offlineOnly: Boolean, languageTag: String) {
+        playbackMessage = context.getString(R.string.speech_playback_failed)
         engine = TextToSpeech(context) { status ->
             main.post {
                 if (disposed) return@post
                 val speech = engine
                 if (status != TextToSpeech.SUCCESS || speech == null) {
-                    error = unavailable(offlineOnly, languageTag)
+                    error = unavailable(context, offlineOnly, languageTag)
                     return@post
                 }
 
@@ -51,7 +53,7 @@ internal class DeviceSpeech {
                     speech.setLanguage(locale) >= TextToSpeech.LANG_AVAILABLE
                 }
                 if (!available) {
-                    error = unavailable(offlineOnly, languageTag)
+                    error = unavailable(context, offlineOnly, languageTag)
                     return@post
                 }
 
@@ -80,7 +82,7 @@ internal class DeviceSpeech {
     }
 
     private fun playbackFailed() {
-        error = "Не удалось озвучить слово. Попробуйте ещё раз или проверьте настройки синтеза речи Android."
+        error = playbackMessage
     }
 
     fun close() {
