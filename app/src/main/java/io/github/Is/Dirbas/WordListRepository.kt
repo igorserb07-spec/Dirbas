@@ -19,7 +19,8 @@ object WordListRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val saves = SnapshotWriter(scope, onFailure = { error ->
         Log.e("Dirbas", "Word lists could not be saved", error)
-        storageError = "Не удалось сохранить последние изменения. Проверьте свободное место и перезапустите Dirbas."
+        hasUnsavedChanges = true
+        storageError = "Не удалось сохранить последние изменения. Они пока в памяти. Освободите место и повторите сохранение или сохраните аварийную копию. Не закрывайте Dirbas до этого."
     }) {
         val view = Snapshot.takeSnapshot()
         try {
@@ -34,6 +35,24 @@ object WordListRepository {
         private set
     var storageError by mutableStateOf<String?>(null)
         private set
+
+    var hasUnsavedChanges by mutableStateOf(false)
+        private set
+    var retrying by mutableStateOf(false)
+        private set
+
+    fun retrySave() {
+        if (busy || retrying || !hasUnsavedChanges) return
+        retrying = true
+        scope.launch {
+            try {
+                if (saves.retry()) {
+                    hasUnsavedChanges = false
+                    storageError = null
+                }
+            } finally { retrying = false }
+        }
+    }
 
     fun init(context: Context) {
         if (initialized) return
@@ -96,25 +115,33 @@ object WordListRepository {
 
     fun flush() = saves.flush()
 
-    internal fun snapshot(): List<StoredList> = lists.map { list ->
+    private fun snapshot(): List<StoredList> = lists.map { list ->
         StoredList(list.id, list.name, list.words.map {
             StoredWord(it.source, it.translation, it.transcription.orEmpty(), it.weight)
         }, list.distributionMode.name, list.sourceLang, list.targetLang)
     }
 
-    internal fun previousSnapshot(): List<StoredList>? = storage.latestBackup()
+    internal suspend fun snapshotInBackground(): List<StoredList> {
+        val view = Snapshot.takeSnapshot()
+        return try { withContext(Dispatchers.IO) { view.enter { snapshot() } } }
+        finally { view.dispose() }
+    }
+
+    internal fun previousSnapshot(olderOnly: Boolean = false): List<StoredList>? =
+        storage.latestBackup(olderOnly)
 
     internal fun restore(incoming: List<StoredList>, report: (String) -> Unit) {
-        if (busy) return
+        if (busy || retrying) return
         busy = true
-        val recovering = storageError != null
         scope.launch {
             try {
                 saves.drain()
-                if (!recovering && storageError != null) return@launch
+                val current = if (storageError == null || hasUnsavedChanges) snapshotInBackground() else null
                 val countBefore = lists.size
-                val restored = withContext(Dispatchers.IO) { storage.restore(incoming) }
+                val restored = withContext(Dispatchers.IO) { storage.restore(incoming, current) }
                 replaceInMemory(restored)
+                saves.markRecovered()
+                hasUnsavedChanges = false
                 storageError = null
                 DirbasBackups.enqueue(appContext, restored)
                 val added = restored.size - countBefore

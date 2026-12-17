@@ -47,35 +47,46 @@ internal fun gradeDictation(
     gradeAnswer(translation, expectedTranslation)
 )
 
-fun levenshtein(a: String, b: String): Int {
-    val dp = Array(a.length + 1) { IntArray(b.length + 1) }
-    for (i in 0..a.length) dp[i][0] = i
-    for (j in 0..b.length) dp[0][j] = j
+// Only cells within the allowed distance of the diagonal can reach a valid answer.
+// The column within each row is (j - i + limit), so each row stores at most five cells.
+private fun boundedLevenshtein(a: String, b: String, limit: Int): Int {
+    val tooFar = limit + 1
+    if (abs(a.length - b.length) > limit) return tooFar
 
-    for (i in 1..a.length) {
-        for (j in 1..b.length) {
-            val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-            dp[i][j] = minOf(
-                dp[i - 1][j] + 1,      // удаление
-                dp[i][j - 1] + 1,      // вставка
-                dp[i - 1][j - 1] + cost // замена
-            )
-        }
+    val width = 2 * limit + 1
+    var previous = IntArray(width) { index ->
+        val column = index - limit
+        if (column in 0..b.length) column else tooFar
     }
-    return dp[a.length][b.length]
+    var current = IntArray(width)
+    for (i in 1..a.length) {
+        current.fill(tooFar)
+        var smallest = tooFar
+        for (j in maxOf(0, i - limit)..minOf(b.length, i + limit)) {
+            val index = j - i + limit
+            val distance = if (j == 0) i else {
+                val deletion = if (index + 1 < width) previous[index + 1] + 1 else tooFar
+                val insertion = if (index > 0) current[index - 1] + 1 else tooFar
+                val diagonal = previous[index] + if (a[i - 1] == b[j - 1]) 0 else 1
+                minOf(deletion, insertion, diagonal, tooFar)
+            }
+            current[index] = distance
+            smallest = minOf(smallest, distance)
+        }
+        if (smallest > limit) return tooFar
+        val swap = previous
+        previous = current
+        current = swap
+    }
+    return previous[b.length - a.length + limit]
 }
 
 /** Проверяет, является ли ввод опечаткой (допустимое количество ошибок). */
 fun isTypoMatch(input: String, correct: String): Boolean {
-    // Если длина сильно отличается, это вряд ли опечатка
-    if (abs(input.length - correct.length) > 2) return false
-
     val maxTypos = when {
-        correct.length <= 4 -> 0 // короткие слова требуют точного совпадения
+        correct.length <= 4 -> return false // короткие слова требуют точного совпадения
         correct.length <= 8 -> 1
         else -> 2
     }
-
-    val distance = levenshtein(input, correct)
-    return distance in 1..maxTypos
+    return boundedLevenshtein(input, correct, maxTypos) in 1..maxTypos
 }

@@ -8,6 +8,24 @@ import java.io.InputStream
 
 internal const val PORTABLE_LIMIT = 8 * 1024 * 1024
 
+internal fun dictionarySizeAllowed(count: Int): Boolean = count in 0..MAX_WORDS_PER_LIST
+
+internal fun dictionaryWordAllowed(source: String, translation: String): Boolean =
+    source.isNotBlank() && translation.isNotBlank()
+
+internal fun requireDictionarySize(count: Int) {
+    require(dictionarySizeAllowed(count)) { "В списке не может быть больше $MAX_WORDS_PER_LIST слов." }
+}
+
+internal fun requireDictionaryWord(source: String, translation: String) {
+    require(dictionaryWordAllowed(source, translation)) { "Слово и перевод не должны быть пустыми." }
+}
+
+internal fun requireDictionaryLanguages(source: String, target: String) {
+    require(source.isNotBlank() && target.isNotBlank()) { "У списка должны быть указаны оба языка." }
+}
+
+
 internal fun InputStream.readPortable(limit: Int = PORTABLE_LIMIT): PortableWordList {
     val bytes = ByteArrayOutputStream()
     val buffer = ByteArray(8192)
@@ -38,21 +56,22 @@ internal fun parsePortable(text: String): PortableWordList {
         return input.nextString()
     }
     fun alias(old: String?): String = string().also {
-        require(it.isNotBlank() && (old == null || old == it))
+        require(old == null || old == it)
     }
     var name: String? = null
     var source = "en"
     var target = "ru"
-    val words = mutableListOf<PortableWord>()
+    var words: MutableList<PortableWord>? = null
     fields { key ->
         when (key) {
             "name" -> name = string()
             "sourceLang" -> source = string()
             "targetLang" -> target = string()
             "words" -> {
+                val parsed = mutableListOf<PortableWord>()
                 input.beginArray()
                 while (input.hasNext()) {
-                    require(words.size < MAX_WORDS_PER_LIST)
+                    requireDictionarySize(parsed.size + 1)
                     var a: String? = null
                     var b: String? = null
                     var transcription = ""
@@ -65,14 +84,18 @@ internal fun parsePortable(text: String): PortableWordList {
                             else -> input.skipValue()
                         }
                     }
-                    words.add(PortableWord(requireNotNull(a), requireNotNull(b), transcription))
+                    val original = requireNotNull(a)
+                    val translation = requireNotNull(b)
+                    requireDictionaryWord(original, translation)
+                    parsed.add(PortableWord(original, translation, transcription))
                 }
                 input.endArray()
+                words = parsed
             }
             else -> input.skipValue()
         }
     }
-    require(input.peek() == JsonToken.END_DOCUMENT && words.isNotEmpty())
-    require(source.isNotBlank() && target.isNotBlank())
-    return PortableWordList(requireNotNull(name), words, source, target)
+    require(input.peek() == JsonToken.END_DOCUMENT)
+    requireDictionaryLanguages(source, target)
+    return PortableWordList(requireNotNull(name), requireNotNull(words), source, target)
 }

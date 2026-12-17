@@ -25,7 +25,7 @@ class PortableReaderTest {
 
     @Test fun invalidDocuments() {
         val text = document(1)
-        for (bad in listOf(document(0), text.dropLast(1), text + "{}", text.replace(item, "null"),
+        for (bad in listOf("""{"name":"missing words"}""", text.dropLast(1), text + "{}", text.replace(item, "null"),
             text.replace("one", " "), text.replace(item, """{"english":"a","source":"b","russian":"c"}"""),
             text.replace(item, """{"english":"a","english":"b","russian":"c"}"""))) {
             assertThrows(Exception::class.java) { bad.byteInputStream().readPortable() }

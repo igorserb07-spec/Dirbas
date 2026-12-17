@@ -13,7 +13,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
+
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -21,10 +21,10 @@ import java.util.Locale
 import java.util.UUID
 
 internal object DirbasBackups {
-    private const val LIMIT = 32 * 1024 * 1024
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = Channel<Job>(Channel.CONFLATED)
-    private data class Job(val context: Context, val generation: String, val lists: List<StoredList>)
+    private data class Job(val context: Context, val generation: String, val lists: suspend () -> List<StoredList>)
 
     var status by mutableStateOf<String?>(null)
         private set
@@ -37,6 +37,8 @@ internal object DirbasBackups {
                 val message = try {
                     writeAutomatic(job)
                     "Последняя автокопия: ${SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date())}"
+                } catch (_: BackupSizeException) {
+                    "Автокопия не создана: полная копия больше 32 МиБ."
                 } catch (_: Exception) {
                     "Автокопию записать не удалось. Проверьте папку или сохраните файл вручную."
                 }
@@ -58,7 +60,7 @@ internal object DirbasBackups {
         else "Последняя автокопия: ${SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(time))}"
     } else "Автокопии выключены."
 
-    fun configure(context: Context, uri: Uri, snapshot: List<StoredList>) {
+    fun configure(context: Context, uri: Uri) {
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         context.contentResolver.takePersistableUriPermission(uri, flags)
         val preferences = preferences(context)
@@ -71,7 +73,7 @@ internal object DirbasBackups {
             }
         }
         status = "Сохраняю автокопию…"
-        enqueue(context, snapshot)
+        enqueueJob(context) { WordListRepository.snapshotInBackground() }
     }
 
     fun disable(context: Context) {
@@ -87,38 +89,22 @@ internal object DirbasBackups {
         status = null // Documents remain in the user's folder.
     }
 
-    fun enqueue(context: Context, snapshot: List<StoredList>) {
+    fun enqueue(context: Context, snapshot: List<StoredList>) = enqueueJob(context) { snapshot }
+
+    private fun enqueueJob(context: Context, snapshot: suspend () -> List<StoredList>) {
         val generation = preferences(context).getString("generation", null) ?: return
         queue.trySend(Job(context.applicationContext, generation, snapshot))
     }
 
-    fun read(context: Context, uri: Uri): List<StoredList> =
-        WordListCodec.decode(readBytes(context, uri).decodeToString(throwOnInvalidSequence = true)).lists
+    fun read(context: Context, uri: Uri): BackupInspection =
+        readFullBackup(context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot read backup"))
 
     fun write(context: Context, uri: Uri, snapshot: List<StoredList>) {
-        val bytes = WordListCodec.encode(snapshot).toByteArray(Charsets.UTF_8)
-        require(bytes.size <= LIMIT) { "Backup exceeds size limit" }
-        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
-            ?: throw IOException("Cannot write backup")
-        if (!bytes.contentEquals(readBytes(context, uri))) throw IOException("Backup verification failed")
+        val resolver = context.contentResolver
+        writeFullBackup(snapshot, { resolver.openOutputStream(uri, "wt") }, { resolver.openInputStream(uri) })
     }
 
-    private fun readBytes(context: Context, uri: Uri): ByteArray {
-        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot read backup")
-        return input.use {
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            var count = it.read(buffer)
-            while (count >= 0) {
-                if (count > LIMIT - out.size()) throw IOException("Backup exceeds size limit")
-                out.write(buffer, 0, count)
-                count = it.read(buffer)
-            }
-            out.toByteArray()
-        }
-    }
-
-    private fun writeAutomatic(job: Job) {
+    private suspend fun writeAutomatic(job: Job) {
         val prefs = preferences(job.context)
         val rawTree = prefs.getString("tree", null) ?: throw IOException("No backup folder")
         // Only overwrite documents created by this setup. Keep the other, verified slot intact.
@@ -135,15 +121,17 @@ internal object DirbasBackups {
             resolver, DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)),
             "application/json", fileName
         ) ?: throw IOException("Cannot create backup")
+        val lists = job.lists()
+        if (!active()) return
         val uri = if (previousUri != null) {
             try {
-                write(job.context, previousUri, job.lists)
+                write(job.context, previousUri, lists)
                 previousUri
             } catch (_: java.io.FileNotFoundException) {
                 if (!active()) return
-                makeDocument().also { write(job.context, it, job.lists) }
+                makeDocument().also { write(job.context, it, lists) }
             }
-        } else makeDocument().also { write(job.context, it, job.lists) }
+        } else makeDocument().also { write(job.context, it, lists) }
         if (active()) prefs.edit().putInt("slot", slot).putString(key, uri.toString())
             .putLong("last", System.currentTimeMillis()).commit()
     }

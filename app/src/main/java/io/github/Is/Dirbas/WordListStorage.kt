@@ -1,13 +1,17 @@
 package io.github.Is.Dirbas
 
 import com.google.gson.GsonBuilder
-import com.google.gson.JsonElement
-import com.google.gson.JsonObject
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.Reader
+import java.io.Writer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+import java.io.InputStreamReader
 
 // The on-disk contract is separate from the Compose and training models.
 internal data class StoredWord(
@@ -28,170 +32,201 @@ internal data class StoredList(
 
 internal data class StoredLists(val schemaVersion: Int, val lists: List<StoredList>)
 
+internal fun InputStream.strictUtf8Reader(): Reader = InputStreamReader(this,
+    StandardCharsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+).buffered()
+
 internal object WordListCodec {
     const val VERSION = 1
     private val gson = GsonBuilder().setStrictness(Strictness.STRICT).create()
     private val modes = setOf("PILE", "PROGRESSIVE", "ADAPTIVE", "ONE_TIME")
 
-    // Gson's tree adapter silently keeps only the last occurrence of a key.
-    private fun validateKeys(reader: JsonReader, depth: Int = 0) {
-        require(depth <= 8)
-        when (reader.peek()) {
-            JsonToken.BEGIN_ARRAY -> {
-                reader.beginArray()
-                while (reader.hasNext()) validateKeys(reader, depth + 1)
-                reader.endArray()
-            }
-            JsonToken.BEGIN_OBJECT -> {
-                reader.beginObject()
-                val keys = hashSetOf<String>()
-                while (reader.hasNext()) {
-                    require(keys.add(reader.nextName())) { "Duplicate JSON field" }
-                    validateKeys(reader, depth + 1)
+    fun decode(text: String): StoredLists = decode(text.reader())
+
+    fun decode(reader: Reader): StoredLists {
+        val input = gson.newJsonReader(reader)
+        val first = try { input.peek() }
+        catch (e: java.io.EOFException) { throw IllegalArgumentException("Empty snapshot", e) }
+        require(first != JsonToken.END_DOCUMENT) { "Empty snapshot" }
+        val result = if (first == JsonToken.BEGIN_ARRAY) {
+            StoredLists(0, input.lists()) // Original releases stored a bare array.
+        } else {
+            var version: Int? = null
+            var lists: List<StoredList>? = null
+            input.fields {
+                when (it) {
+                    "schemaVersion" -> {
+                        version = input.integer()
+                        require(version == VERSION) { "Unsupported word-list schema: $version" }
+                    }
+                    "lists" -> lists = input.lists()
+                    else -> unknown()
                 }
-                reader.endObject()
             }
-            else -> reader.skipValue()
+            StoredLists(requireNotNull(version), requireNotNull(lists))
         }
+        require(input.peek() == JsonToken.END_DOCUMENT)
+        return result
     }
 
-    fun decode(text: String): StoredLists {
-        require(text.isNotBlank()) { "Empty snapshot" }
-        validateKeys(gson.newJsonReader(text.reader()))
-        val root = requireNotNull(gson.fromJson(text, JsonElement::class.java))
-        val version: Int
-        val rows: JsonElement
-        if (root.isJsonArray) {
-            version = 0 // The original releases stored a bare array.
-            rows = root
-        } else {
-            val obj = root.asJsonObject
-            version = obj.required("schemaVersion").integer()
-            require(version == VERSION) { "Unsupported word-list schema: $version" }
-            obj.only("schemaVersion", "lists")
-            rows = obj.required("lists")
+    private fun JsonReader.fields(field: (String) -> Unit) {
+        beginObject()
+        val seen = hashSetOf<String>()
+        while (hasNext()) {
+            val key = nextName()
+            require(seen.add(key)) { "Duplicate JSON field: $key" }
+            field(key)
         }
+        endObject()
+    }
 
-        val ids = mutableSetOf<Int>()
-        val lists = rows.asJsonArray.map { row ->
-            val list = row.asJsonObject
-            list.only("id", "name", "words", "distributionMode", "sourceLang", "targetLang")
-            val id = list.required("id").integer()
-            require(id > 0 && id < Int.MAX_VALUE && ids.add(id)) { "Invalid or duplicate list ID" }
-            val mode = list.optional("distributionMode")?.string() ?: "PILE"
+    private fun JsonReader.lists(): List<StoredList> {
+        val ids = hashSetOf<Int>()
+        val result = mutableListOf<StoredList>()
+        beginArray()
+        while (hasNext()) {
+            var id: Int? = null
+            var name: String? = null
+            var words: List<StoredWord>? = null
+            var mode = "PILE"
+            var sourceLang = "en"
+            var targetLang = "ru"
+            fields {
+                when (it) {
+                    "id" -> id = integer()
+                    "name" -> name = string()
+                    "words" -> {
+                        val cards = mutableListOf<StoredWord>()
+                        beginArray()
+                        while (hasNext()) cards.add(word())
+                        endArray()
+                        words = cards
+                    }
+                    "distributionMode" -> mode = optionalString() ?: "PILE"
+                    "sourceLang" -> sourceLang = optionalString() ?: "en"
+                    "targetLang" -> targetLang = optionalString() ?: "ru"
+                    else -> unknown()
+                }
+            }
+            val key = requireNotNull(id)
+            require(key > 0 && key < Int.MAX_VALUE && ids.add(key)) { "Invalid or duplicate list ID" }
             require(mode in modes) { "Unknown distribution mode" }
-
-            StoredList(
-                id = id,
-                name = list.required("name").string(),
-                words = list.required("words").asJsonArray.map { value ->
-                    val word = value.asJsonObject
-                    word.only("english", "russian", "source", "translation", "transcription", "weight")
-                    val weight = word.optional("weight")?.let {
-                        require(it.isJsonPrimitive && it.asJsonPrimitive.isNumber)
-                        it.asDouble.also { w -> require(w.isFinite()) }
-                    } ?: 1.0
-                    StoredWord(
-                        english = word.alias("english", "source"),
-                        russian = word.alias("russian", "translation"),
-                        transcription = word.optional("transcription")?.string().orEmpty(),
-                        weight = if (weight > 0.0) weight else 1.0
-                    )
-                },
-                distributionMode = mode,
-                sourceLang = list.optional("sourceLang")?.string() ?: "en",
-                targetLang = list.optional("targetLang")?.string() ?: "ru"
-            )
+            result.add(StoredList(key, requireNotNull(name), requireNotNull(words), mode, sourceLang, targetLang))
         }
-        return StoredLists(version, lists)
+        endArray()
+        return result
+    }
+
+    private fun JsonReader.word(): StoredWord {
+        var english: String? = null
+        var russian: String? = null
+        var source: String? = null
+        var translation: String? = null
+        var transcription = ""
+        var weight = WEIGHT_START
+        fields {
+            when (it) {
+                "english" -> english = optionalString()
+                "source" -> source = optionalString()
+                "russian" -> russian = optionalString()
+                "translation" -> translation = optionalString()
+                "transcription" -> transcription = optionalString().orEmpty()
+                "weight" -> if (peek() == JsonToken.NULL) nextNull() else {
+                    require(peek() == JsonToken.NUMBER)
+                    weight = nextDouble()
+                    require(weight.isFinite())
+                }
+                else -> unknown()
+            }
+        }
+        fun alias(a: String?, b: String?): String {
+            require(a == null || b == null || a == b) { "Conflicting word fields" }
+            return requireNotNull(a ?: b)
+        }
+        // Keep legacy positive weights at load time; validate separately on external recovery.
+        return StoredWord(alias(english, source), alias(russian, translation), transcription,
+            if (weight > 0.0) weight else WEIGHT_START)
     }
 
     fun decodePortable(text: String): PortableWordList = parsePortable(text)
 
-    fun encode(lists: List<StoredList>): String = gson.toJson(StoredLists(VERSION, lists))
+    fun encode(lists: List<StoredList>): String = java.io.StringWriter().let { out ->
+        encode(lists, out)
+        out.toString()
+    }
 
-    private fun JsonObject.alias(canonical: String, alternative: String): String {
-        val first = optional(canonical)?.string()
-        val second = optional(alternative)?.string()
-        require(first == null || second == null || first == second) {
-            "Conflicting fields: $canonical and $alternative"
+    fun encode(lists: List<StoredList>, out: Writer) {
+        val ids = hashSetOf<Int>()
+        for (list in lists) {
+            require(list.id > 0 && list.id < Int.MAX_VALUE && ids.add(list.id))
+            require(list.distributionMode in modes)
+            require(list.words.all { it.weight.isFinite() && it.weight > 0.0 })
         }
-        return requireNotNull(first ?: second) { "Missing required field: $canonical" }
+        gson.toJson(StoredLists(VERSION, lists), StoredLists::class.java, out)
     }
 
-    private fun JsonObject.required(name: String): JsonElement =
-        requireNotNull(optional(name)) { "Missing required field: $name" }
+    private fun JsonReader.optionalString(): String? =
+        if (peek() == JsonToken.NULL) { nextNull(); null } else string()
 
-    private fun JsonObject.optional(name: String): JsonElement? = get(name)?.takeUnless { it.isJsonNull }
-
-    private fun JsonObject.only(vararg names: String) {
-        require(keySet().all { it in names }) { "Unrecognized fields; refusing to discard data" }
+    private fun JsonReader.string(): String {
+        require(peek() == JsonToken.STRING)
+        return nextString()
     }
 
-    private fun JsonElement.string(): String {
-        require(isJsonPrimitive && asJsonPrimitive.isString)
-        return asString
+    private fun JsonReader.integer(): Int {
+        require(peek() == JsonToken.NUMBER)
+        return requireNotNull(nextString().toIntOrNull())
     }
 
-    private fun JsonElement.integer(): Int {
-        require(isJsonPrimitive && asJsonPrimitive.isNumber)
-        return requireNotNull(asString.toIntOrNull())
-    }
+    private fun unknown(): Nothing = throw IllegalArgumentException("Unrecognized field; refusing to discard data")
 }
 
-/**
- * Reads and validates the whole snapshot before making it available to the UI.
- * Never writes a replacement for a file that failed to load.
- */
+/** Never writes a replacement for a file that failed to load, except on explicit recovery. */
 internal class WordListStorage(
     private val file: File,
     private val replace: (File, File) -> Boolean = { from, to -> from.renameTo(to) }
 ) {
     private var loaded = false
-    private var legacySource: ByteArray? = null
-    private var lastValid: ByteArray? = null
+    private var legacySource = false
+
+    private fun read(file: File): StoredLists = file.inputStream().strictUtf8Reader().use { WordListCodec.decode(it) }
 
     /** null means first run; an empty list in an existing file is intentional. */
     fun load(): List<StoredList>? {
         loaded = false
-        legacySource = null
-        lastValid = null
-        val result = if (file.exists() || legacyBackup.exists() || previousBackup.exists()) {
-            // A backup without a primary is not a first launch.
-            val bytes = file.readBytes()
-            val snapshot = WordListCodec.decode(bytes.decodeToString(throwOnInvalidSequence = true))
-            lastValid = bytes
-            if (snapshot.schemaVersion == 0) legacySource = bytes
-            snapshot.lists
-        } else null
+        legacySource = false
+        val snapshot = if (file.exists() || recoveryFiles().any { it.exists() }) read(file) else null
         loaded = true
-        return result
+        legacySource = snapshot?.schemaVersion == 0
+        return snapshot?.lists
     }
 
     private val legacyBackup get() = File(file.parentFile, "${file.name}.legacy.bak")
-
     private val previousBackup get() = File(file.parentFile, "${file.name}.previous.bak")
+    private val olderBackup get() = File(file.parentFile, "${file.name}.older.bak")
+    private fun recoveryFiles() = sequenceOf(previousBackup, olderBackup, legacyBackup)
 
-    fun latestBackup(): List<StoredList>? =
-        sequenceOf(previousBackup, legacyBackup).filter { it.isFile }
-            .firstNotNullOfOrNull { backup ->
-                runCatching { WordListCodec.decode(backup.readBytes().decodeToString(throwOnInvalidSequence = true)).lists }.getOrNull()
-            }
+    fun latestBackup(olderOnly: Boolean = false): List<StoredList>? =
+        (if (olderOnly) sequenceOf(olderBackup, legacyBackup) else recoveryFiles())
+            .filter { it.isFile }.firstNotNullOfOrNull { backup ->
+            runCatching { read(backup).lists }.getOrNull()
+        }
 
     fun save(lists: List<StoredList>) {
         check(loaded) { "The lists were not loaded safely" }
         saveValidated(lists)
     }
 
-    /** Explicit recovery only. Preserve unreadable data before replacing it. */
-    fun restore(incoming: List<StoredList>): List<StoredList> {
-        val merged = mergeRestoredLists(if (loaded) lastValid?.let {
-            WordListCodec.decode(it.decodeToString(throwOnInvalidSequence = true)).lists
-        }.orEmpty() else emptyList(), incoming)
+    /** Live edits take precedence over the stale file; conflicting incoming lists remain separate. */
+    fun restore(incoming: List<StoredList>, current: List<StoredList>? = null): List<StoredList> {
+        val merged = mergeRestoredLists(
+            current ?: if (loaded && file.isFile) read(file).lists else emptyList(), incoming
+        )
         if (!loaded && file.exists()) {
-            val original = file.readBytes()
             val archive = File(file.parentFile, "${file.name}.unreadable-${java.util.UUID.randomUUID()}.bak")
-            writeAtomically(archive, original)
+            copyAtomically(file, archive)
         }
         saveValidated(merged)
         loaded = true
@@ -199,34 +234,80 @@ internal class WordListStorage(
     }
 
     private fun saveValidated(lists: List<StoredList>) {
-        val text = WordListCodec.encode(lists)
-        WordListCodec.decode(text)
-        val bytes = text.encodeToByteArray(throwOnInvalidSequence = true)
-        if (lastValid?.contentEquals(bytes) == true && file.isFile) return
-        legacySource?.let { source ->
-            if (!legacyBackup.exists()) writeAtomically(legacyBackup, source)
+        stage(file) { output ->
+            val writer = java.io.OutputStreamWriter(output, StandardCharsets.UTF_8.newEncoder()
+                .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)).buffered()
+            WordListCodec.encode(lists, writer)
+            // Finalize the encoder before syncing; keep the file handle open for fd.sync().
+            writer.close()
+        }.useStage { next ->
+            if (loaded && file.isFile) {
+                if (sameBytes(file, next)) return@useStage
+                if (legacySource && !legacyBackup.exists()) copyAtomically(file, legacyBackup)
+                if (!previousBackup.isFile || !sameBytes(previousBackup, file)) {
+                    if (previousBackup.isFile) copyAtomically(previousBackup, olderBackup)
+                    copyAtomically(file, previousBackup)
+                }
+            }
+            commit(next, file)
+            legacySource = false
         }
-        lastValid?.let { writeAtomically(previousBackup, it) }
-        writeAtomically(file, bytes)
-        lastValid = bytes
-        legacySource = null
     }
 
-    private fun writeAtomically(destination: File, bytes: ByteArray) {
-        // Same directory is necessary for atomic rename on Android's filesDir.
+    private fun copyAtomically(source: File, destination: File) {
+        stage(destination) { output -> source.inputStream().use { it.copyTo(output) } }
+            .useStage { commit(it, destination) }
+    }
+
+    private fun stage(destination: File, write: (java.io.OutputStream) -> Unit): File {
         val temp = File.createTempFile(destination.name, ".tmp", destination.parentFile)
         try {
             temp.outputStream().use { out ->
-                out.write(bytes)
+                write(object : java.io.FilterOutputStream(out) {
+                    override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
+                    override fun close() = flush()
+                })
                 out.fd.sync()
             }
-            if (!replace(temp, destination)) throw IOException("Could not replace ${destination.name}")
-        } finally {
+            return temp
+        } catch (e: Throwable) {
             temp.delete()
+            throw e
+        }
+    }
+
+    private inline fun File.useStage(action: (File) -> Unit) {
+        try { action(this) } finally { delete() }
+    }
+
+    private fun commit(staged: File, destination: File) {
+        if (!replace(staged, destination)) throw IOException("Could not replace ${destination.name}")
+    }
+
+    private fun sameBytes(a: File, b: File): Boolean {
+        if (a.length() != b.length()) return false
+        return a.inputStream().buffered().use { first ->
+            b.inputStream().buffered().use { second ->
+                val x = ByteArray(8192)
+                val y = ByteArray(x.size)
+                fun readChunk(input: InputStream, bytes: ByteArray): Int {
+                    var count = 0
+                    while (count < bytes.size) {
+                        val n = input.read(bytes, count, bytes.size - count)
+                        if (n < 0) break
+                        count += n
+                    }
+                    return count
+                }
+                while (true) {
+                    val count = readChunk(first, x)
+                    if (count != readChunk(second, y) || (0 until count).any { x[it] != y[it] }) return false
+                    if (count < x.size) break
+                }
+                true
+            }
         }
     }
 }
 
-// Лимит из O(n) в pickNextWord и O(n)-сериализации на каждое save().
-// 20000 покрывает реальные сценарии с запасом и защищает от импорта гигантов.
 const val MAX_WORDS_PER_LIST = 20000

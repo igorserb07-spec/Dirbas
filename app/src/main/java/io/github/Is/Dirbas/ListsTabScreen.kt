@@ -88,8 +88,8 @@ fun ListsOverview(
         if (uri != null) {
             scope.launch {
                 val imported = withContext(Dispatchers.IO) { WordListIO.importFromUri(context, uri) }
-                if (imported == null || imported.words.isEmpty()) {
-                    Toast.makeText(context, "Проверьте JSON, название и пары слов. Допустимо 1–20 000 слов, до 8 МиБ.", Toast.LENGTH_LONG).show()
+                if (imported == null) {
+                    Toast.makeText(context, "Проверьте JSON, название и пары слов. Допустимо до 20 000 слов и до 8 МиБ.", Toast.LENGTH_LONG).show()
                 } else {
                     val newList = WordList(
                         id = WordListRepository.nextId(),
@@ -208,15 +208,31 @@ fun WordDetailScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var preparingExport by remember { mutableStateOf(false) }
+    var pendingExport by remember { mutableStateOf<WordListIO.PreparedExport?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
+        val prepared = pendingExport
+        pendingExport = null
         if (uri != null) {
+            preparingExport = true
             scope.launch {
-                val ok = withContext(Dispatchers.IO) { WordListIO.exportToUri(context, list, uri) }
-                Toast.makeText(context, if (ok) "Список сохранён" else "Не удалось сохранить", Toast.LENGTH_SHORT).show()
+                try {
+                    val ok = withContext(Dispatchers.IO) {
+                        // The activity may have recreated while the system picker was open.
+                        WordListIO.exportToUri(context, prepared ?: WordListIO.prepareExport(list), uri)
+                    }
+                    Toast.makeText(context, if (ok) "Список сохранён" else "Не удалось проверить сохранённый файл", Toast.LENGTH_SHORT).show()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: IllegalArgumentException) {
+                    Toast.makeText(context, e.message ?: "Список не подходит для экспорта", Toast.LENGTH_LONG).show()
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Не удалось сохранить список", Toast.LENGTH_SHORT).show()
+                } finally { preparingExport = false }
             }
-        }
+        } else preparingExport = false
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -272,9 +288,26 @@ fun WordDetailScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = {
-                        val safeName = list.name.ifBlank { "word_list" }.replace(Regex("[^A-Za-z0-9_\\-]"), "_")
-                        exportLauncher.launch("$safeName.json")
+                        preparingExport = true
+                        scope.launch {
+                            try {
+                                val prepared = withContext(Dispatchers.IO) { WordListIO.prepareExport(list) }
+                                pendingExport = prepared
+                                exportLauncher.launch(prepared.filename)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: IllegalArgumentException) {
+                                pendingExport = null
+                                Toast.makeText(context, e.message ?: "Список не подходит для экспорта", Toast.LENGTH_LONG).show()
+                            } catch (_: Exception) {
+                                pendingExport = null
+                                Toast.makeText(context, "Не удалось подготовить список к экспорту", Toast.LENGTH_SHORT).show()
+                            } finally {
+                                if (pendingExport == null) preparingExport = false
+                            }
+                        }
                     },
+                    enabled = !preparingExport,
                     modifier = Modifier.weight(1f)
                 ) { Text("Экспорт") }
 
@@ -292,15 +325,18 @@ fun WordDetailScreen(
     }
 
     if (showAddDialog) {
+        val atLimit = list.words.size >= MAX_WORDS_PER_LIST
         WordFormDialog(
             title = "Новое слово",
             confirmLabel = "Добавить",
             initialEnglish = "", initialTranscription = "", initialRussian = "",
+            confirmBlockedReason = if (atLimit) "Достигнут лимит: $MAX_WORDS_PER_LIST слов в списке. Удалите слово или создайте другой список." else null,
             onConfirm = { english, transcription, russian ->
                 if (list.words.size < MAX_WORDS_PER_LIST) {
+                    val countBefore = list.words.size
                     WordListRepository.insert(list, Word(english.trim(), russian.trim(), transcription.trim()))
+                    if (list.words.size > countBefore) showAddDialog = false
                 }
-                showAddDialog = false
             },
             onDismiss = { showAddDialog = false }
         )
@@ -343,6 +379,7 @@ private fun WordFormDialog(
     initialEnglish: String,
     initialTranscription: String,
     initialRussian: String,
+    confirmBlockedReason: String? = null,
     onConfirm: (english: String, transcription: String, russian: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -360,10 +397,14 @@ private fun WordFormDialog(
                 OutlinedTextField(value = transcription, onValueChange = { transcription = it }, label = { Text("Транскрипция (не обязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = russian, onValueChange = { russian = it }, label = { Text("Перевод") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                confirmBlockedReason?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(english, transcription, russian) }, enabled = english.isNotBlank() && russian.isNotBlank()) {
+            TextButton(onClick = { onConfirm(english, transcription, russian) }, enabled = confirmBlockedReason == null && english.isNotBlank() && russian.isNotBlank()) {
                 Text(confirmLabel)
             }
         },

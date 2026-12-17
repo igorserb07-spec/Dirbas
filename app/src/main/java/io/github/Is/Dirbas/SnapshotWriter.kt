@@ -1,5 +1,6 @@
 package io.github.Is.Dirbas
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -14,6 +15,7 @@ internal class SnapshotWriter(
     private var debounce: Job? = null
     private var writer: Job? = null
     private var dirty = false
+    private var failed = false
 
     fun changed(delayed: Boolean = false) {
         dirty = true
@@ -25,21 +27,38 @@ internal class SnapshotWriter(
     fun flush() {
         debounce?.cancel()
         debounce = null
-        if (!dirty || writer?.isActive == true) return
+        if (!dirty || failed || writer?.isActive == true) return
         writer = scope.launch {
             while (dirty && debounce == null) {
                 dirty = false
                 try {
                     persist()
+                } catch (e: CancellationException) {
+                    dirty = true
+                    throw e
                 } catch (e: Exception) {
                     debounce?.cancel()
                     debounce = null
-                    dirty = false
+                    dirty = true
+                    failed = true
                     onFailure(e)
                     break
                 }
             }
         }
+    }
+
+    suspend fun retry(): Boolean {
+        failed = false
+        drain()
+        return !dirty && !failed
+    }
+
+    /** Called only after an explicit recovery has committed the in-memory edits. */
+    fun markRecovered() {
+        check(writer?.isActive != true)
+        failed = false
+        dirty = false
     }
 
     suspend fun drain() {

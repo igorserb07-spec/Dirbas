@@ -2,8 +2,6 @@ package io.github.Is.Dirbas
 
 import android.content.Context
 import android.net.Uri
-import com.google.gson.Gson
-import com.google.gson.GsonBuilder
 
 /**
  * Импорт/экспорт списков через системный file-picker (SAF).
@@ -15,17 +13,17 @@ import com.google.gson.GsonBuilder
  * Формат — [PortableWordList]: только имя и слова, **без** id, `weight`
  * и `distributionMode`. Причины: чужой `weight` бессмысленен на другом
  * устройстве (другая история ответов), а `id` присваивается при импорте
- * (см. `ListsOverview`). Экспорт — pretty-print, чтобы файл можно было
- * открыть и отредактировать руками.
+ * Экспорт проверяется по тому же контракту, что и импорт.
  */
 
 object WordListIO {
-    private val gson: Gson = GsonBuilder().setPrettyPrinting().create()
+    internal data class PreparedExport(val filename: String, val bytes: ByteArray)
 
-    fun exportToUri(context: Context, list: WordList, uri: Uri): Boolean = try {
+    internal fun prepareExport(list: WordList): PreparedExport {
         val view = androidx.compose.runtime.snapshots.Snapshot.takeSnapshot()
         val portable = try {
             view.enter {
+                requireDictionarySize(list.words.size)
                 PortableWordList(
                     list.name,
                     list.words.map { PortableWord(it.source, it.translation, it.transcription) },
@@ -34,11 +32,12 @@ object WordListIO {
                 )
             }
         } finally { view.dispose() }
-        val bytes = gson.toJson(portable).encodeToByteArray(throwOnInvalidSequence = true)
+        return PreparedExport(portableFileName(portable.name), encodePortable(portable))
+    }
+
+    internal fun exportToUri(context: Context, export: PreparedExport, uri: Uri): Boolean {
         val resolver = context.contentResolver
-        writeVerified(bytes, { resolver.openOutputStream(uri, "wt") }, { resolver.openInputStream(uri) })
-    } catch (e: Exception) {
-        e.printStackTrace(); false
+        return writeVerified(export.bytes, { resolver.openOutputStream(uri, "wt") }, { resolver.openInputStream(uri) })
     }
 
     fun importFromUri(context: Context, uri: Uri): PortableWordList? = try {
