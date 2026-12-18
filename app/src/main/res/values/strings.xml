@@ -25,10 +25,10 @@
     <string name="list_imported">Импортировано: %1$s</string>
     <string name="lists_title">Мои списки</string>
     <string name="catalog_title">Каталог</string>
-    <string name="lists_hint">Отметьте список для тренировки, нажмите на карточку — чтобы редактировать слова</string>
+    <string name="lists_hint">Откройте список, чтобы редактировать слова. Список для тренировки выбирается через меню ⋮.</string>
     <string name="lists_empty">Списков пока нет.\nНажмите «+», чтобы создать первый.</string>
     <string name="list_size">Слов: %1$d</string>
-    <string name="list_selected">✓ выбран для тренировки</string>
+    <string name="list_selected">Для тренировки</string>
     <string name="distribution_title">Распределение</string>
     <string name="create_list">Создать список</string>
     <string name="common_back">Назад</string>

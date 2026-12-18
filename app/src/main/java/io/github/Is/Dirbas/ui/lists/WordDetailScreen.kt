@@ -13,12 +13,20 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -36,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun WordDetailScreen(
     model: ListsViewModel,
@@ -43,15 +52,31 @@ internal fun WordDetailScreen(
     onBack: () -> Unit,
     onDeleted: () -> Unit
 ) {
-    BackHandler { onBack() }
+    val selection = remember(model, list) { model.selectionFor(list) }
+    fun exit() { if (selection.active) selection.clear() else onBack() }
+    BackHandler { exit() }
 
     DisposableEffect(list) { onDispose { model.flush() } }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingWord by remember { mutableStateOf<Word?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var query by rememberSaveable(list.id) { mutableStateOf("") }
+    var pendingDelete by remember { mutableStateOf<Set<Word>?>(null) }
+    var transferCopy by rememberSaveable(list.id) { mutableStateOf<Boolean?>(null) }
+    val words = list.words.toList()
+    val visible = remember(words, query) { matchingWordIndices(words, query) }
+    val visibleWords = remember(words, visible) { visible.map(words::get) }
+    val visibleSet = remember(visibleWords) { visibleWords.toHashSet() }
+    val focus = LocalFocusManager.current
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
+    fun deleteCards(cards: Set<Word>) {
+        focus.clearFocus()
+        if (model.deleteWithUndo(list, cards)) selection.clear()
+        else Toast.makeText(context, resources.getString(R.string.batch_changed), Toast.LENGTH_LONG).show()
+    }
+
     var preparingExport by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf<WordListIO.PreparedExport?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(
@@ -82,11 +107,18 @@ internal fun WordDetailScreen(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back)) }
-                Text(stringResource(R.string.list_words), fontSize = 22.sp)
+                IconButton(onClick = { exit() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription =
+                    stringResource(if (selection.active) R.string.batch_exit else R.string.common_back)) }
+                Text(if (selection.active) stringResource(R.string.batch_selected, selection.count) else stringResource(R.string.list_words),
+                    fontSize = 22.sp, modifier = Modifier.weight(1f))
+                if (!selection.active) {
+                    TextButton(onClick = { focus.clearFocus(); selection.begin() }, enabled = words.isNotEmpty()) {
+                        Text(stringResource(R.string.batch_choose))
+                    }
+                }
             }
 
-            OutlinedTextField(
+            if (!selection.active) OutlinedTextField(
                 value = list.name,
                 onValueChange = { model.rename(list, it) },
                 label = { Text(stringResource(R.string.list_title_edit)) },
@@ -94,22 +126,56 @@ internal fun WordDetailScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(Modifier.height(12.dp))
-            Text(stringResource(R.string.list_word_limit, list.words.size, MAX_WORDS_PER_LIST), fontSize = 16.sp)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                label = { Text(stringResource(R.string.batch_search)) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                trailingIcon = {
+                    if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text(stringResource(R.string.batch_clear_search)) }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (query.isNotBlank()) Text(stringResource(R.string.batch_matches, visible.size, words.size))
+            else if (!selection.active) Text(stringResource(R.string.list_word_limit, words.size, MAX_WORDS_PER_LIST), fontSize = 16.sp)
+            if (selection.active && query.isNotBlank()) {
+                val hidden = selection.snapshot().count { it !in visibleSet }
+                if (hidden > 0) Text(stringResource(R.string.batch_hidden, hidden), style = MaterialTheme.typography.bodySmall)
+            }
             Spacer(Modifier.height(6.dp))
 
             // Здесь мы больше НЕ ИСПОЛЬЗУЕМ refreshKey. SnapshotStateList сам обновит UI.
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(bottom = 88.dp)
+                contentPadding = PaddingValues(bottom = if (selection.active) 8.dp else 88.dp)
             ) {
-                itemsIndexed(list.words) { index, word ->
+                if (query.isNotBlank() && visible.isEmpty()) item {
+                    Text(stringResource(R.string.batch_no_matches), modifier = Modifier.padding(vertical = 12.dp))
+                }
+                items(visible.size, key = { visible[it] }) { row ->
+                    val index = visible[row]
+                    val word = words[index]
+                    val checked = selection.selected(word)
+                    val selectLabel = stringResource(R.string.batch_choose)
+                    val interaction = if (selection.active) Modifier.toggleable(
+                        value = checked, role = Role.Checkbox, onValueChange = { selection.toggle(word) }
+                    ) else Modifier.combinedClickable(
+                        onClick = { editingWord = word },
+                        onLongClickLabel = selectLabel,
+                        onLongClick = { focus.clearFocus(); selection.begin(word) }
+                    )
                     Card(
-                        modifier = Modifier.fillMaxWidth().clickable { editingWord = word },
+                        modifier = Modifier.fillMaxWidth().then(interaction),
                         colors = CardDefaults.cardColors(containerColor = wordStatusContainerColor(word.weight))
                     ) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (selection.active) {
+                                Icon(if (checked) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                    contentDescription = null, modifier = Modifier.padding(end = 10.dp),
+                                    tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             val transcriptionPart = if (!word.transcription.isNullOrBlank()) " [${word.transcription}]" else ""
                             Text(
                                 text = "${index + 1}. ${word.source}$transcriptionPart — ${word.translation}",
@@ -118,9 +184,7 @@ internal fun WordDetailScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(onClick = {
-                                model.edit(list, word, null)
-                            }) {
+                            if (!selection.active) IconButton(onClick = { deleteCards(setOf(word)) }) {
                                 Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.common_delete))
                             }
                         }
@@ -129,7 +193,21 @@ internal fun WordDetailScreen(
             }
 
             Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (selection.active) {
+                WordActions(
+                    canSelectAll = visibleWords.any { !selection.selected(it) },
+                    canAct = selection.count > 0,
+                    onSelectAll = { focus.clearFocus(); selection.selectAll(visibleWords) },
+                    onCopy = { focus.clearFocus(); transferCopy = true },
+                    onMove = { focus.clearFocus(); transferCopy = false },
+                    onDelete = {
+                        focus.clearFocus()
+                        val picked = selection.snapshot()
+                        if (picked.size > 1) pendingDelete = picked
+                        else if (picked.size == 1) deleteCards(picked)
+                    }
+                )
+            } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = {
                         preparingExport = true
@@ -163,9 +241,43 @@ internal fun WordDetailScreen(
             }
         }
 
-        FloatingActionButton(onClick = { showAddDialog = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+        if (!selection.active) FloatingActionButton(onClick = { showAddDialog = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
             Icon(Icons.Default.Add, contentDescription = stringResource(R.string.word_add))
         }
+    }
+
+    pendingDelete?.let { picked ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.batch_delete_title, picked.size)) },
+            text = { Text(stringResource(R.string.batch_delete_message, list.name)) },
+            confirmButton = {
+                TextButton(onClick = { pendingDelete = null; deleteCards(picked) }) {
+                    Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.common_cancel)) } }
+        )
+    }
+
+    transferCopy?.takeIf { selection.count > 0 }?.let { copy ->
+        WordTransferDialog(
+            source = list, lists = model.lists, count = selection.count, copy = copy,
+            onDismiss = { transferCopy = null },
+            onConfirm = { target, newName ->
+                val result = model.transferWords(list, selection.snapshot(), target, newName, copy)
+                val message = when (result.failure) {
+                    TransferFailure.CAPACITY -> resources.getString(R.string.batch_limit, MAX_WORDS_PER_LIST)
+                    TransferFailure.LANGUAGE -> resources.getString(R.string.batch_same_languages)
+                    TransferFailure.NAME -> resources.getString(R.string.batch_name_required)
+                    TransferFailure.EMPTY, TransferFailure.STALE -> resources.getString(R.string.batch_changed)
+                    null -> resources.getString(if (copy) R.string.batch_copied else R.string.batch_moved,
+                        result.count, result.destination?.name.orEmpty())
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                if (result.failure == null) { selection.clear(); transferCopy = null }
+            }
+        )
     }
 
     if (showAddDialog) {

@@ -12,7 +12,7 @@ import java.io.File
 import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.*
 
-object WordListRepository : ListRepository {
+internal object WordListRepository : ListRepository {
     private lateinit var storage: WordListStorage
     private var initialized = false
     private lateinit var appContext: Context
@@ -109,6 +109,41 @@ object WordListRepository : ListRepository {
         if (index >= 0) {
             if (replacement == null) list.words.removeAt(index) else list.words[index] = replacement
         }
+    }
+
+    override fun deleteWords(list: WordList, selection: Set<Word>): DeletedWords? {
+        if (busy || storageError != null || getById(list.id) !== list) return null
+        val undo = Snapshot.withMutableSnapshot { deleteWordBatch(list, selection) }
+        if (undo != null) saves.changed()
+        return undo
+    }
+
+    override fun restoreWords(deleted: DeletedWords): Boolean {
+        val list = deleted.list
+        if (busy || storageError != null || getById(list.id) !== list) return false
+        val recovered = deleted.recover(list.words.toList()) ?: return false
+        Snapshot.withMutableSnapshot {
+            list.words.clear()
+            list.words.addAll(recovered)
+        }
+        saves.changed()
+        return true
+    }
+
+    override fun transferWords(source: WordList, selection: Set<Word>, target: WordList?,
+                               newListName: String?, copy: Boolean): WordTransfer {
+        if (busy || storageError != null || getById(source.id) !== source ||
+            (target != null && getById(target.id) !== target)) return WordTransfer(failure = TransferFailure.STALE)
+        val destination = target ?: newListName?.trim()?.takeIf(String::isNotEmpty)?.let {
+            WordList(nextId(), it, sourceLang = source.sourceLang, targetLang = source.targetLang)
+        } ?: return WordTransfer(failure = TransferFailure.NAME)
+        val result = Snapshot.withMutableSnapshot {
+            val transfer = transferWordBatch(source, destination, selection, copy)
+            if (transfer.failure == null && target == null) items.add(0, destination)
+            transfer
+        }
+        if (result.failure == null) saves.changed()
+        return result
     }
 
     override fun flush() = saves.flush()

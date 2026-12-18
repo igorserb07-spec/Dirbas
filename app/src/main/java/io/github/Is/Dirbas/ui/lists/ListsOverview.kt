@@ -22,8 +22,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -100,14 +99,32 @@ internal fun ListsOverview(
                             )
                         ) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect(if (isSelected) null else list.id) })
                                 Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                                     Text(list.name, fontSize = 18.sp)
                                     Text(stringResource(R.string.list_size, list.words.size), fontSize = 13.sp)
-                                    if (isSelected) Text(stringResource(R.string.list_selected), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                    if (isSelected) Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    ) {
+                                        Text(stringResource(R.string.list_selected), fontSize = 12.sp,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                                    }
                                 }
-                                IconButton(onClick = { onOpenProbability(list.id) }) {
-                                    Icon(Icons.Default.Build, contentDescription = stringResource(R.string.distribution_title), tint = MaterialTheme.colorScheme.primary)
+                                var menu by remember { mutableStateOf(false) }
+                                Box {
+                                    IconButton(onClick = { menu = true }) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.list_actions, list.name))
+                                    }
+                                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(if (isSelected) R.string.list_unselect_training else R.string.list_select_training)) },
+                                            onClick = { menu = false; onToggleSelect(if (isSelected) null else list.id) }
+                                        )
+                                        DropdownMenuItem(text = { Text(stringResource(R.string.distribution_title)) },
+                                            onClick = { menu = false; onOpenProbability(list.id) })
+                                    }
                                 }
                             }
                         }

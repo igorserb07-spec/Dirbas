@@ -1,0 +1,37 @@
+<resources>
+    <string name="list_actions">Действия со списком «%1$s»</string>
+    <string name="list_select_training">Выбрать для тренировки</string>
+    <string name="list_unselect_training">Снять выбор для тренировки</string>
+    <string name="batch_choose">Выбрать карточки</string>
+    <string name="batch_exit">Выйти из выделения</string>
+    <string name="batch_selected">Выбрано: %1$d</string>
+    <string name="batch_search">Поиск по слову и переводу</string>
+    <string name="batch_clear_search">Сбросить</string>
+    <string name="batch_matches">Найдено: %1$d из %2$d</string>
+    <string name="batch_no_matches">Ничего не найдено</string>
+    <string name="batch_hidden">Скрыто поиском из выбранных: %1$d</string>
+    <string name="batch_select_all_shown">Выбрать все видимые</string>
+    <string name="batch_actions">Действия</string>
+    <string name="batch_copy">Копировать в список</string>
+    <string name="batch_move">Переместить в список</string>
+    <string name="batch_copy_button">Копировать</string>
+    <string name="batch_move_button">Переместить</string>
+    <string name="batch_copy_title">Копировать карточки (%1$d)</string>
+    <string name="batch_move_title">Переместить карточки (%1$d)</string>
+    <string name="batch_same_languages">Доступны списки с той же парой языков.</string>
+    <string name="batch_no_targets">Подходящих списков пока нет. Можно создать новый.</string>
+    <string name="batch_choose_existing">Выбрать существующий список</string>
+    <string name="batch_new_list">Новый список</string>
+    <string name="batch_target_full">Не хватит места. Карточек: %1$d</string>
+    <string name="batch_target_selected">Выбран. Карточек: %1$d</string>
+    <string name="batch_limit">В списке не может быть больше %1$d карточек.</string>
+    <string name="batch_name_required">Введите название нового списка.</string>
+    <string name="batch_changed">Карточки или список изменились. Проверьте выбор и попробуйте снова.</string>
+    <string name="batch_copied">Скопировано в «%2$s»: %1$d</string>
+    <string name="batch_moved">Перемещено в «%2$s»: %1$d</string>
+    <string name="batch_delete_title">Удалить выбранные карточки (%1$d)?</string>
+    <string name="batch_delete_message">Карточки будут удалены из списка «%1$s».</string>
+    <string name="batch_deleted">Удалено карточек: %1$d</string>
+    <string name="batch_undo">Отменить</string>
+    <string name="batch_undo_unavailable">Не удалось вернуть карточки: список изменился или заполнен.</string>
+</resources>

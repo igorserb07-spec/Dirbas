@@ -1,6 +1,7 @@
 package io.github.Is.Dirbas.ui.lists
 
 import io.github.Is.Dirbas.*
+import io.github.Is.Dirbas.R
 
 import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +47,25 @@ internal fun ListsTabScreen(
     val openedList = openedListId?.let { model.getById(it) }
     val probabilityList = probabilityListId?.let { model.getById(it) }
 
-    when {
+    val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    val snackbars = remember { SnackbarHostState() }
+    val undo = model.pendingUndo
+    LaunchedEffect(undo) {
+        if (undo != null) {
+            val result = snackbars.showSnackbar(
+                message = resources.getString(R.string.batch_deleted, undo.removed.size),
+                actionLabel = resources.getString(R.string.batch_undo),
+                withDismissAction = true, duration = SnackbarDuration.Long
+            )
+            if (!model.finishUndo(undo, result == SnackbarResult.ActionPerformed)) {
+                Toast.makeText(context, R.string.batch_undo_unavailable, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        when {
         showCatalog -> CatalogScreen(repository = model, onBack = { showCatalog = false })
 
         probabilityList != null -> ProbabilitySettingsScreen(
@@ -73,5 +92,7 @@ internal fun ListsTabScreen(
             onOpenProbability = { probabilityListId = it },
             onOpenCatalog = { showCatalog = true }
         )
+    }
+    SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter))
     }
 }
