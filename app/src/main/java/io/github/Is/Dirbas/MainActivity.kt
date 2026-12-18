@@ -1,6 +1,9 @@
 package io.github.Is.Dirbas
 
 import io.github.Is.Dirbas.ui.lists.ListsTabScreen
+import io.github.Is.Dirbas.progress.ProgressStore
+import io.github.Is.Dirbas.progress.ProgressScreen
+import androidx.compose.material.icons.filled.BarChart
 import io.github.Is.Dirbas.ui.training.TrainingTabScreen
 import io.github.Is.Dirbas.ui.training.TrainingViewModel
 import android.os.Bundle
@@ -32,7 +35,7 @@ class MainActivity : ComponentActivity() {
         viewModelFactory { initializer { ListsViewModel(WordListRepository) } }
     }
     private val trainingModel by viewModels<TrainingViewModel> {
-        viewModelFactory { initializer { TrainingViewModel(WordListRepository, createSavedStateHandle()) } }
+        viewModelFactory { initializer { TrainingViewModel(WordListRepository, createSavedStateHandle(), ProgressStore.get(applicationContext)) } }
     }
 
     override fun onStop() {
@@ -97,8 +100,8 @@ class MainActivity : ComponentActivity() {
             val hideNavigation = currentTab == 0 && WindowInsets.ime.getBottom(LocalDensity.current) > 0
             Scaffold(bottomBar = {
                 if (!hideNavigation) NavigationBar {
-                    val icons = listOf(Icons.Default.PlayArrow, Icons.AutoMirrored.Filled.List, Icons.Default.Settings)
-                    val labels = listOf(R.string.tab_training, R.string.tab_lists, R.string.tab_settings)
+                    val icons = listOf(Icons.Default.PlayArrow, Icons.AutoMirrored.Filled.List, Icons.Default.Settings, Icons.Default.BarChart)
+                    val labels = listOf(R.string.tab_training, R.string.tab_lists, R.string.tab_settings, R.string.progress_tab)
                     labels.forEachIndexed { i, label ->
                         val name = stringResource(label)
                         NavigationBarItem(
@@ -128,6 +131,9 @@ class MainActivity : ComponentActivity() {
                             onSelectList = { writeSettings { AppSettings.set(applicationContext, AppSettings.selectedListId, it) } },
                             onListDeleted = { id -> writeSettings { AppSettings.clearSelectionIf(applicationContext, id) } }
                         )
+                        3 -> ProgressScreen(ProgressStore.get(applicationContext), current.dailyGoal) {
+                            writeSettings { AppSettings.set(applicationContext, AppSettings.dailyGoal, it) }
+                        }
                         2 -> SettingsTabScreen(
                             darkTheme = current.darkTheme,
                             onThemeChange = { writeSettings { AppSettings.set(applicationContext, AppSettings.darkTheme, it) } },

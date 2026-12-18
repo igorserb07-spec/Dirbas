@@ -1,0 +1,50 @@
+<resources>
+    <string name="progress_tab">Прогресс</string>
+    <string name="progress_day">Сегодня</string>
+    <string name="progress_week">7 дней</string>
+    <string name="progress_month">30 дней</string>
+    <string name="progress_goal">Ежедневная цель</string>
+    <string name="progress_goal_count">Повторено сегодня: %1$d из %2$d карточек</string>
+    <string name="progress_streak">Серия: %1$d дн.</string>
+    <string name="progress_streak_rule">Считаются дни, когда выполнена текущая цель. Сегодня не прерывает серию, пока день не закончился.</string>
+    <string name="progress_change_goal">Изменить цель</string>
+    <string name="progress_goal_choice">%1$d карточек</string>
+    <string name="progress_goal_current_choice">%1$d карточек (текущая цель)</string>
+    <string name="progress_no_answers">За этот период ответов пока нет.</string>
+    <string name="progress_cards">Повторено карточек: %1$d. Изучено: %2$d.</string>
+    <string name="progress_accuracy">Точных ответов: %1$s</string>
+    <string name="progress_percent">%1$d%%</string>
+    <string name="progress_distribution">Точно: %1$d · опечатки: %2$d · ошибки: %3$d</string>
+    <string name="progress_learned_rule">Карточка считается изученной после трёх точных ответов подряд в разных тренировках.</string>
+    <string name="progress_dictation">Аудиодиктант</string>
+    <string name="progress_dictation_counts">Ответов: %1$d · точное написание: %2$d%% · точный перевод: %3$d%%</string>
+    <string name="progress_difficult">Самые сложные слова</string>
+    <string name="progress_difficult_rule">По доле ошибок, если за период дано не меньше трёх ответов.</string>
+    <string name="progress_no_difficult">Пока недостаточно данных.</string>
+    <string name="progress_difficult_line">%1$s: ошибок %2$d из %3$d</string>
+    <string name="progress_history">Последние 30 тренировок</string>
+    <string name="progress_history_empty">История пуста. Ответы из предыдущих версий не учитываются.</string>
+    <string name="progress_complete">завершена</string>
+    <string name="progress_ended_early">остановлена досрочно</string>
+    <string name="progress_unfinished">не завершена</string>
+    <string name="progress_history_header">%1$s · %2$s</string>
+    <string name="progress_history_counts">Ответов: %1$d · точно: %2$d · пропущено: %3$d</string>
+    <string name="progress_share">Поделиться прогрессом</string>
+    <string name="progress_share_title">Мой прогресс в Dirbas</string>
+    <string name="progress_share_cards">Повторено карточек: %1$d</string>
+    <string name="progress_preview">Что будет на карточке</string>
+    <string name="progress_send">Поделиться…</string>
+    <string name="progress_share_diag">Поделиться диагностикой</string>
+    <string name="progress_diag_content">Dirbas %1$s
+Начато тренировок: %2$d
+Завершено тренировок: %3$d
+Начато аудиодиктантов: %4$d
+Ошибок импорта списков: %5$d</string>
+    <string name="progress_local">Ничего не отправляется автоматически. Карточка и диагностика не содержат словарей и ответов.</string>
+    <string name="progress_round_counts">Карточек в раунде: %1$d · точно: %2$d · опечатки: %3$d</string>
+    <string name="progress_round_examples">К повторению (до 10): %1$s</string>
+    <string name="progress_round_review">Ошибки: %1$d · пропущено: %2$d · не показано: %3$d</string>
+    <string name="progress_read_error">Не удалось загрузить прогресс.</string>
+    <string name="progress_write_error">Часть прогресса не удалось сохранить. Словари и тренировка работают отдельно.</string>
+    <string name="progress_share_error">Не удалось открыть меню отправки.</string>
+</resources>

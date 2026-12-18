@@ -57,6 +57,7 @@ internal fun ListsOverview(
             scope.launch {
                 val imported = withContext(Dispatchers.IO) { WordListIO.importFromUri(context, uri) }
                 if (imported == null) {
+                    io.github.Is.Dirbas.progress.ProgressStore.get(context).importError()
                     Toast.makeText(context, resources.getString(R.string.list_import_failed), Toast.LENGTH_LONG).show()
                 } else {
                     val newList = model.importList(imported, resources.getString(R.string.list_import_default))

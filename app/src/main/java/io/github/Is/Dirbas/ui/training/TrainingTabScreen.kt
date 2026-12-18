@@ -62,7 +62,7 @@ internal fun TrainingTabScreen(
             dictationLanguage = dictationLanguage,
             dictationSpeech = dictationSpeech,
             onAudioDictationChange = onAudioDictationChange,
-            onStart = { model.start(trainingKey, list, reverseMode) }
+            onStart = { model.start(trainingKey, list, reverseMode, audioDictation) }
         )
     }
 }
@@ -142,9 +142,8 @@ private fun TrainingProcess(
     val englishInput = session.english
     val translationInput = session.translation
     val answerStatus = session.result
-    fun goNext() = session.advance(round, list)
-
     val audioDictation = dictationSpeech != null
+    fun goNext() = model.advance(session, round, list, audioDictation)
     val speech = dictationSpeech ?: rememberDeviceSpeech(
         offlineOnly = false,
         languageTag = if (reverseMode) list.targetLang else list.sourceLang
@@ -157,7 +156,14 @@ private fun TrainingProcess(
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
         ) {
             Text(stringResource(R.string.training_done), style = MaterialTheme.typography.headlineMedium)
-            Text(stringResource(R.string.training_done_info))
+            if (session.planned > 0) {
+                Text(stringResource(R.string.progress_round_counts, session.planned, session.exact, session.typos))
+                Text(stringResource(R.string.progress_round_review, session.wrong, session.skipped, session.unvisited))
+                val review = session.reviewIndices.mapNotNull { list.words.getOrNull(it)?.source }
+                if (review.isNotEmpty()) Text(stringResource(R.string.progress_round_examples, review.joinToString(", ")))
+            } else {
+                Text(stringResource(R.string.training_done_info))
+            }
             Button(onClick = onStop, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.common_return)) }
         }
         return
@@ -256,7 +262,7 @@ private fun TrainingProcess(
 
         Button(
             onClick = {
-                if (model.submit(session, round, reverseMode, word, expected,
+                if (model.submit(session, round, reverseMode, list, word, expected,
                         if (audioDictation) spokenWord to translation else null,
                         SystemClock.elapsedRealtime())) {
                     focus.clearFocus()

@@ -1,6 +1,8 @@
 package io.github.Is.Dirbas
 
 import android.content.Context
+import io.github.Is.Dirbas.progress.DEFAULT_GOAL
+import io.github.Is.Dirbas.progress.DAILY_GOALS
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -24,7 +26,8 @@ internal data class Settings(
     val selectedListId: Int? = null,
     val autoAdvance: Boolean = true,
     val reverseMode: Boolean = false,
-    val audioDictation: Boolean = false
+    val audioDictation: Boolean = false,
+    val dailyGoal: Int = DEFAULT_GOAL
 )
 
 internal object AppSettings {
@@ -32,6 +35,7 @@ internal object AppSettings {
     internal val selectedListId = intPreferencesKey("selected_list_id")
     internal val autoAdvance = booleanPreferencesKey("auto_advance")
     internal val reverseMode = booleanPreferencesKey("reverse_mode")
+    internal val dailyGoal = intPreferencesKey("daily_goal")
     internal val audioDictation = booleanPreferencesKey("audio_dictation")
 
     fun observe(context: Context) = context.dirbasSettings.data.map(::decode).distinctUntilChanged()
@@ -41,7 +45,8 @@ internal object AppSettings {
             selectedListId = prefs[selectedListId]?.takeIf { it != -1 },
             autoAdvance = prefs[autoAdvance] ?: true,
             reverseMode = prefs[reverseMode] ?: false,
-            audioDictation = prefs[audioDictation] ?: false
+            audioDictation = prefs[audioDictation] ?: false,
+            dailyGoal = prefs[dailyGoal]?.takeIf { it in DAILY_GOALS } ?: DEFAULT_GOAL
     )
 
     suspend fun <T> set(context: Context, key: Preferences.Key<T>, value: T?) {
