@@ -3,7 +3,11 @@ name: Dirbas upgrade smoke
 on:
   push:
     branches:
-      - 'dirbas-1.4.3-audit'
+      - master
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - '.github/workflows/dirbas-upgrade.yml'
   pull_request:
     paths:
       - 'app/**'
@@ -183,3 +187,25 @@ jobs:
           done
           # Instrumentation includes a synthetic v1 SQLite history migrated and checked by v2.
           ANDROID_SERIAL=emulator-5568 bash gradlew --no-daemon :app:connectedDebugAndroidTest
+      - name: Print Android test failures
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          files = list(Path("app/build/outputs/androidTest-results").rglob("*.xml"))
+          print(f"Found {len(files)} Android test result files", flush=True)
+          for result in files:
+              try:
+                  suite = ET.parse(result)
+              except ET.ParseError:
+                  continue
+              for case in suite.iter("testcase"):
+                  failure = case.find("failure")
+                  if failure is None:
+                      failure = case.find("error")
+                  if failure is not None:
+                      print(f'{case.get("classname")}.{case.get("name")}', flush=True)
+                      print((failure.text or failure.get("message") or "")[:5000], flush=True)
+          PY
