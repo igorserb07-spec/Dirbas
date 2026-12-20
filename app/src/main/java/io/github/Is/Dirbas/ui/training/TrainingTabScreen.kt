@@ -135,7 +135,9 @@ private fun TrainingProcess(
     onReverseModeChange: (Boolean) -> Unit,
     onStop: () -> Unit
 ) {
-    BackHandler(onBack = onStop)
+    val savingProgress = model.savingProgress
+    val progressError by model.progressWriteError.collectAsState()
+    BackHandler { if (!savingProgress) onStop() }
 
     val reverseMode = session.reverse
     val round = session.turn
@@ -200,7 +202,7 @@ private fun TrainingProcess(
         ) {
             Text(list.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
             if (!audioDictation) {
-                IconButton(enabled = !graded, onClick = { if (session.swap(round)) onReverseModeChange(session.reverse) }) {
+                IconButton(enabled = !graded && !savingProgress, onClick = { if (session.swap(round)) onReverseModeChange(session.reverse) }) {
                     Icon(Icons.Default.SwapHoriz, contentDescription = stringResource(R.string.training_swap))
                 }
             }
@@ -236,7 +238,10 @@ private fun TrainingProcess(
 
         speech.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
-        val inputEnabled = !graded && (!audioDictation || (speech.ready && speech.error == null))
+        if (progressError) {
+            Text(stringResource(R.string.progress_write_error), color = MaterialTheme.colorScheme.error)
+        }
+        val inputEnabled = !graded && !savingProgress && (!audioDictation || (speech.ready && speech.error == null))
         if (audioDictation) {
             OutlinedTextField(
                 value = englishInput,
@@ -283,11 +288,11 @@ private fun TrainingProcess(
 
         OutlinedButton(
             onClick = { goNext() },
-            enabled = !audioDictation || speech.ready,
+            enabled = !savingProgress && (!audioDictation || speech.ready),
             modifier = Modifier.fillMaxWidth()
         ) { Text(stringResource(R.string.training_next)) }
 
-        TextButton(onClick = onStop) { Text(stringResource(R.string.training_finish)) }
+        TextButton(onClick = onStop, enabled = !savingProgress) { Text(stringResource(R.string.training_finish)) }
     }
 }
 

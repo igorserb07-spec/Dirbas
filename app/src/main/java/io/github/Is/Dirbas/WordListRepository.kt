@@ -96,7 +96,9 @@ internal object WordListRepository : ListRepository {
     }
 
     override fun add(list: WordList) = change { items.add(0, list) }
-    override fun remove(list: WordList) = change { items.remove(list) }
+    override fun remove(list: WordList) = change {
+        if (items.remove(list)) io.github.Is.Dirbas.progress.ProgressStore.get(appContext).forgetList(list)
+    }
     override fun rename(list: WordList, name: String) = change(true) { list.name = name }
     override fun mode(list: WordList, mode: DistributionMode) = change { list.distributionMode = mode }
     override fun reset(list: WordList) = change { list.words.forEach { it.weight = WEIGHT_START } }
@@ -151,7 +153,7 @@ internal object WordListRepository : ListRepository {
     private fun snapshot(): List<StoredList> = lists.map { list ->
         StoredList(list.id, list.name, list.words.map {
             StoredWord(it.source, it.translation, it.transcription.orEmpty(), it.weight)
-        }, list.distributionMode.name, list.sourceLang, list.targetLang)
+        }, list.distributionMode.name, list.sourceLang, list.targetLang, list.progressId)
     }
 
     internal suspend fun snapshotInBackground(): List<StoredList> {
@@ -163,7 +165,7 @@ internal object WordListRepository : ListRepository {
     internal fun previousSnapshot(olderOnly: Boolean = false): List<StoredList>? =
         storage.latestBackup(olderOnly)
 
-    internal fun restore(incoming: List<StoredList>, report: (String) -> Unit) {
+    internal fun restore(incoming: List<StoredList>, onSuccess: suspend () -> Unit = {}, report: (String) -> Unit) {
         if (busy || retrying) return
         busy = true
         scope.launch {
@@ -179,6 +181,7 @@ internal object WordListRepository : ListRepository {
                 withContext(Dispatchers.IO) { backupService.enqueue(appContext, restored) }
                 val added = restored.size - countBefore
                 report(if (added > 0) appContext.getString(R.string.storage_added_count, added) else appContext.getString(R.string.storage_added_none))
+                onSuccess()
             } catch (_: Exception) {
                 report(appContext.getString(R.string.storage_restore_error))
             } finally { busy = false }
@@ -196,7 +199,8 @@ internal object WordListRepository : ListRepository {
                 },
                 distributionMode = DistributionMode.valueOf(list.distributionMode),
                 sourceLang = list.sourceLang,
-                targetLang = list.targetLang
+                targetLang = list.targetLang,
+                progressId = list.progressId ?: list.id.toString()
             )
         } }
         Snapshot.withMutableSnapshot {

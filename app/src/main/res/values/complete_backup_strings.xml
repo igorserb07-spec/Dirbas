@@ -1,0 +1,10 @@
+<resources>
+    <string name="backup_dictionaries_only">Сохранить словари и веса</string>
+    <string name="backup_complete_create">Сохранить копию с прогрессом</string>
+    <string name="backup_complete_hint">Копия с прогрессом включает словари, историю и дневную цель. Автоматические копии хранят только словари и веса.</string>
+    <string name="backup_complete_restore">Восстановить копию с прогрессом</string>
+    <string name="backup_complete_confirm">\n\nИстория из копии дополнит местную. Дневная цель будет заменена значением из копии.</string>
+    <string name="backup_complete_done">Копия с прогрессом сохранена.</string>
+    <string name="backup_complete_restored">История и дневная цель восстановлены.</string>
+    <string name="backup_complete_partial">Словари восстановлены, но историю или дневную цель восстановить полностью не удалось.</string>
+</resources>

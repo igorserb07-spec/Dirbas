@@ -24,10 +24,17 @@ internal fun accuracy(correct: Int, attempts: Int): Int? =
 /** A transcription edit or reorder does not reset progress. Identical pairs in one list share it. */
 internal fun cardKey(list: WordList, word: Word): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    for (field in listOf(list.id.toString(), list.sourceLang, list.targetLang, word.source, word.translation)) {
+    for (field in listOf(list.progressId, list.sourceLang, list.targetLang, word.source, word.translation)) {
         digest.update((field.length.toString() + ":" + field).toByteArray(Charsets.UTF_8))
     }
-    return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+    val hex = "0123456789abcdef"
+    val bytes = digest.digest()
+    return buildString(bytes.size * 2) {
+        for (byte in bytes) {
+            val value = byte.toInt() and 255
+            append(hex[value ushr 4]); append(hex[value and 15])
+        }
+    }
 }
 
 internal data class Mastery(val consecutive: Int = 0, val session: String = "", val learnedDay: Long? = null) {

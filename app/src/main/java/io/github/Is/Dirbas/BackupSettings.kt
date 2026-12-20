@@ -1,6 +1,10 @@
 package io.github.Is.Dirbas
 
 import io.github.Is.Dirbas.data.backup.backupService
+import io.github.Is.Dirbas.progress.ProgressStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import java.io.IOException
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,6 +44,7 @@ internal fun BackupActions(storageError: String? = null) {
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<BackupInspection?>(null) }
+    var completePending by remember { mutableStateOf<CompleteBackup?>(null) }
     val emergency = WordListRepository.hasUnsavedChanges
     val retrying = WordListRepository.retrying
 
@@ -70,6 +75,47 @@ internal fun BackupActions(storageError: String? = null) {
             }
         }
     }
+    val createComplete = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null && WordListRepository.storageError == null) {
+            busy = true
+            scope.launch {
+                note = try {
+                    val dictionaries = WordListRepository.snapshotInBackground()
+                    val history = ProgressStore.get(context).exportHistory()
+                    val dailyGoal = AppSettings.observe(context).first().dailyGoal
+                    withContext(Dispatchers.IO) {
+                        val resolver = context.contentResolver
+                        writeCompleteBackup(dictionaries, dailyGoal, history,
+                            { resolver.openOutputStream(uri, "wt") }, { resolver.openInputStream(uri) })
+                    }
+                    resources.getString(R.string.backup_complete_done)
+                } catch (e: CancellationException) { throw e }
+                catch (_: BackupSizeException) { resources.getString(R.string.backup_too_large_write) }
+                catch (_: Exception) { resources.getString(R.string.backup_write_failed) }
+                finally { busy = false }
+            }
+        }
+    }
+    val openComplete = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                note = try {
+                    val copy = withContext(Dispatchers.IO) {
+                        readCompleteBackup(context.contentResolver.openInputStream(uri)
+                            ?: throw IOException("Cannot read backup"))
+                    }
+                    ProgressStore.get(context).validateHistory(copy.history)
+                    completePending = copy
+                    pending = copy.dictionaries
+                    null
+                } catch (e: CancellationException) { throw e }
+                catch (_: BackupSizeException) { resources.getString(R.string.backup_too_large_read) }
+                catch (_: Exception) { resources.getString(R.string.backup_read_failed) }
+                finally { busy = false }
+            }
+        }
+    }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null && WordListRepository.storageError == null) {
             busy = true
@@ -91,7 +137,12 @@ internal fun BackupActions(storageError: String? = null) {
             OutlinedButton(enabled = !busy, onClick = {
                 val stamp = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date())
                 create.launch("Dirbas-backup-$stamp.json")
-            }) { Text(stringResource(R.string.backup_manual)) }
+            }) { Text(stringResource(R.string.backup_dictionaries_only)) }
+            OutlinedButton(enabled = !busy, onClick = {
+                val stamp = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date())
+                createComplete.launch("Dirbas-complete-$stamp.json")
+            }) { Text(stringResource(R.string.backup_complete_create)) }
+            Text(stringResource(R.string.backup_complete_hint), style = MaterialTheme.typography.bodySmall)
             OutlinedButton(enabled = !busy && enabled != null, onClick = { folder.launch(null) }) {
                 Text(stringResource(if (enabled == true) R.string.backup_folder_change else R.string.backup_folder_select))
             }
@@ -121,6 +172,9 @@ internal fun BackupActions(storageError: String? = null) {
         OutlinedButton(enabled = !busy && !retrying, onClick = { open.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) {
             Text(stringResource(R.string.backup_restore_file))
         }
+        OutlinedButton(enabled = !busy && !retrying, onClick = {
+            openComplete.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+        }) { Text(stringResource(R.string.backup_complete_restore)) }
         if (storageError != null) {
             fun openInternal(olderOnly: Boolean) {
                 busy = true
@@ -144,8 +198,9 @@ internal fun BackupActions(storageError: String? = null) {
     }
 
     pending?.let { inspection ->
+        fun close() { pending = null; completePending = null }
         AlertDialog(
-            onDismissRequest = { pending = null },
+            onDismissRequest = { close() },
             title = { Text(if (inspection.needsCompatibilityConfirmation) resources.getString(R.string.backup_compat_title) else resources.getString(R.string.backup_restore_title)) },
             text = {
                 val message = buildString {
@@ -155,6 +210,7 @@ internal fun BackupActions(storageError: String? = null) {
                         storageError == null -> resources.getString(R.string.backup_restore_merge)
                         else -> resources.getString(R.string.backup_restore_corrupt)
                     })
+                    if (completePending != null) append(resources.getString(R.string.backup_complete_confirm))
                     if (inspection.oversizedLists > 0) append(resources.getString(R.string.backup_restore_oversize, inspection.oversizedLists))
                     if (inspection.incompleteWords > 0) append(resources.getString(R.string.backup_restore_incomplete, inspection.incompleteWords))
                     if (inspection.missingLanguagePairs > 0) append(resources.getString(R.string.backup_restore_lang, inspection.missingLanguagePairs))
@@ -164,13 +220,24 @@ internal fun BackupActions(storageError: String? = null) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    pending = null
-                    WordListRepository.restore(inspection.lists) { message ->
+                    val complete = completePending
+                    close()
+                    WordListRepository.restore(inspection.lists, onSuccess = {
+                        if (complete != null) {
+                            val outcome = try {
+                                ProgressStore.get(context).importHistory(complete.history)
+                                AppSettings.set(context, AppSettings.dailyGoal, complete.dailyGoal)
+                                resources.getString(R.string.backup_complete_restored)
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { resources.getString(R.string.backup_complete_partial) }
+                            android.widget.Toast.makeText(context, outcome, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }) { message ->
                         android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                     }
                 }) { Text(stringResource(R.string.backup_restore)) }
             },
-            dismissButton = { TextButton(onClick = { pending = null }) { Text(stringResource(R.string.common_cancel)) } }
+            dismissButton = { TextButton(onClick = { close() }) { Text(stringResource(R.string.common_cancel)) } }
         )
     }
 }

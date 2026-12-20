@@ -35,7 +35,8 @@ class WordList(
     val words: SnapshotStateList<Word> = mutableStateListOf(),
     distributionMode: DistributionMode = DistributionMode.PILE,
     val sourceLang: String = "en", // Язык слова (вопрос)
-    val targetLang: String = "ru"  // Язык перевода (ответ)
+    val targetLang: String = "ru",
+    internal val progressId: String = java.util.UUID.randomUUID().toString()
 ) {
     var name by mutableStateOf(name)
         internal set

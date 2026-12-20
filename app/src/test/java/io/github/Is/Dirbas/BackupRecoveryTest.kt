@@ -33,7 +33,10 @@ class BackupRecoveryTest {
         val merged = mergeRestoredLists(listOf(original), listOf(other, original.copy(id = 7)))
         assertEquals(2, merged.size)
         assertEquals(original, merged[0])
-        assertEquals(other.copy(id = merged[1].id), merged[1])
+        assertEquals(other.copy(id = merged[1].id), merged[1].copy(progressId = null))
+        val newIdentity = requireNotNull(merged[1].progressId)
+        assertEquals(newIdentity, java.util.UUID.fromString(newIdentity).toString())
+        assertEquals(merged, WordListCodec.decode(WordListCodec.encode(merged)).lists)
         assertNotEquals(merged[0].id, merged[1].id)
         assertEquals(merged, mergeRestoredLists(merged, listOf(other, original)))
     }

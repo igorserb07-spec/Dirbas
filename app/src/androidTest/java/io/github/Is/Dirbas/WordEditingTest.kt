@@ -12,6 +12,32 @@ import org.junit.Test
 class WordEditingTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun cardDialogsAndUnsavedDraftSurviveStateRestoration() {
+        val list = WordList(1, "Test list", mutableStateListOf(Word("apple", "apple translation")))
+        val repository = object : ListRepository by WordListRepository {
+            override val lists = listOf(list)
+            override fun flush() {}
+        }
+        val model = ListsViewModel(repository)
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        restoration.setContent {
+            MaterialTheme { io.github.Is.Dirbas.ui.lists.WordDetailScreen(model, list, {}, {}) }
+        }
+        compose.onNodeWithText("apple translation", substring = true).performClick()
+        compose.onNode(hasSetTextAction() and hasText("apple translation")).performTextReplacement("updated translation")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText(context.getString(R.string.word_edit)).assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("updated translation")).assertExists()
+        compose.onNodeWithText(context.getString(R.string.common_cancel)).performClick()
+
+        compose.onNodeWithContentDescription(context.getString(R.string.word_add)).performClick()
+        compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.word_source_label))).performTextInput("pear")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText(context.getString(R.string.word_new)).assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("pear")).assertExists()
+    }
+
     @Test fun searchStartsCollapsedAndAddDoesNotCoverListActions() {
         val list = WordList(1, "Compact list", mutableStateListOf(Word("apple", "яблоко"), Word("tree", "дерево")))
         val repository = object : ListRepository by WordListRepository {

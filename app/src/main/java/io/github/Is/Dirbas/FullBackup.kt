@@ -1,5 +1,10 @@
 package io.github.Is.Dirbas
 
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import com.google.gson.stream.JsonWriter
+import io.github.Is.Dirbas.progress.DAILY_GOALS
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -64,12 +69,79 @@ internal fun writeFullBackup(
     openOutput: () -> OutputStream?,
     openInput: () -> InputStream?,
     limit: Int = FULL_BACKUP_LIMIT
+) = writeVerifiedBackup(openOutput, openInput, limit) { WordListCodec.encode(snapshot, it) }
+
+internal data class CompleteBackup(val dictionaries: BackupInspection, val dailyGoal: Int, val history: String)
+
+internal fun readCompleteBackup(input: InputStream, limit: Int = FULL_BACKUP_LIMIT): CompleteBackup =
+    JsonReader(BoundedBackupInput(input, limit).strictUtf8Reader()).use { json ->
+        json.strictness = Strictness.STRICT
+        var schema: Int? = null
+        var dictionaries: String? = null
+        var goal: Int? = null
+        var history: String? = null
+        val seen = hashSetOf<String>()
+        json.beginObject()
+        while (json.hasNext()) {
+            val field = json.nextName()
+            require(seen.add(field))
+            when (field) {
+                "dirbasCompleteBackup" -> { require(json.peek() == JsonToken.NUMBER); schema = json.nextInt() }
+                "dictionaries" -> { require(json.peek() == JsonToken.STRING); dictionaries = json.nextString() }
+                "dailyGoal" -> { require(json.peek() == JsonToken.NUMBER); goal = json.nextInt() }
+                "history" -> { require(json.peek() == JsonToken.STRING); history = json.nextString() }
+                else -> throw IllegalArgumentException("Unknown complete backup field")
+            }
+        }
+        json.endObject()
+        require(json.peek() == JsonToken.END_DOCUMENT && schema == 1)
+        val parsedGoal = requireNotNull(goal)
+        require(parsedGoal in DAILY_GOALS)
+        CompleteBackup(inspectBackup(WordListCodec.decode(requireNotNull(dictionaries)).lists),
+            parsedGoal, requireNotNull(history))
+    }
+
+internal fun writeCompleteBackup(
+    snapshot: List<StoredList>, dailyGoal: Int, history: String,
+    openOutput: () -> OutputStream?, openInput: () -> InputStream?,
+    limit: Int = FULL_BACKUP_LIMIT
+) {
+    require(dailyGoal in DAILY_GOALS)
+    val dictionaries = StringBuilder()
+    WordListCodec.encode(snapshot, object : java.io.Writer() {
+        override fun write(chars: CharArray, offset: Int, count: Int) {
+            if (count > limit - dictionaries.length) throw BackupSizeException()
+            dictionaries.append(chars, offset, count)
+        }
+        override fun flush() = Unit
+        override fun close() = Unit
+    })
+    val encodedDictionaries = dictionaries.toString()
+    writeVerifiedBackup(openOutput, openInput, limit) { writer ->
+        JsonWriter(writer).apply {
+            strictness = Strictness.STRICT
+            beginObject()
+            name("dirbasCompleteBackup").value(1)
+            name("dictionaries").value(encodedDictionaries)
+            name("dailyGoal").value(dailyGoal)
+            name("history").value(history)
+            endObject()
+            flush()
+        }
+    }
+}
+
+private fun writeVerifiedBackup(
+    openOutput: () -> OutputStream?,
+    openInput: () -> InputStream?,
+    limit: Int,
+    write: (java.io.Writer) -> Unit
 ) {
     var length = 0
     fun encode(out: OutputStream) {
         OutputStreamWriter(out, StandardCharsets.UTF_8.newEncoder()
             .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT))
-            .buffered().use { WordListCodec.encode(snapshot, it) }
+            .buffered().use(write)
     }
     encode(object : OutputStream() {
         override fun write(b: Int) { if (length >= limit) throw BackupSizeException(); length++ }

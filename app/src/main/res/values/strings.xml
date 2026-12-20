@@ -60,7 +60,7 @@
     <string name="word_edit">Редактировать слово</string>
     <string name="common_save">Сохранить</string>
     <string name="list_delete_title">Удалить список?</string>
-    <string name="list_delete_warning">«%1$s» и все %2$d слов будут удалены. Это действие нельзя отменить.</string>
+    <string name="list_delete_warning">«%1$s» и все %2$d слов будут удалены. Это действие нельзя отменить. Итоги прошлых тренировок останутся без подписей карточек, которые приложение может связать с этим списком. Очистить всю историю можно на экране «Прогресс».</string>
     <string name="word_source_label">Слово(оригинал)</string>
     <string name="word_transcription">Транскрипция (не обязательно)</string>
     <string name="word_translation">Перевод</string>

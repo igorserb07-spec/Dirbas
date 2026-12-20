@@ -10,12 +10,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 
 internal class TrainingViewModel(
     private val repository: ListRepository,
     state: SavedStateHandle,
     private val progress: ProgressStore
 ) : ViewModel() {
+    var savingProgress by mutableStateOf(false)
+        private set
+    val progressWriteError = progress.hasWriteError
+
     private var boundKey by mutableStateOf<String?>(null)
     private var round by mutableStateOf<TrainingRound?>(null)
     private var restored = state.remove<Bundle>(STATE)
@@ -52,21 +58,39 @@ internal class TrainingViewModel(
         progress.start(session.id, dictation, session.planned, session.startedAt)
 
     fun finish() {
+        if (savingProgress) return
         val session = round ?: return
         if (session.index < 0) { round = null; return }
-        progress.stop(session.id, completed = session.planned == 0 || session.unvisited == 0)
-        if (session.planned == 0) round = null else session.endEarly()
+        savingProgress = true
+        viewModelScope.launch {
+            try {
+                progress.stop(session.id, completed = session.planned == 0 || session.unvisited == 0).await()
+                if (round === session) {
+                    if (session.planned == 0) round = null else session.endEarly()
+                }
+            } finally { savingProgress = false }
+        }
     }
 
     fun advance(session: TrainingRound, turn: Int, list: WordList, dictation: Boolean) {
-        if (round !== session || session.turn != turn) return
+        if (savingProgress || round !== session || session.turn != turn) return
         val word = list.words.getOrNull(session.index) ?: return
-        if (session.result == null) {
-            register(session, dictation)
-            progress.record(session.id, turn, cardKey(list, word), word.source.take(140), null, null, System.currentTimeMillis())
+        val isLast = session.planned > 0 && turn == session.planned - 1
+        if (session.result != null && !isLast) {
+            session.advance(turn, list)
+            return
         }
-        session.advance(turn, list)
-        if (session.index < 0) progress.stop(session.id, completed = true)
+        val time = System.currentTimeMillis()
+        savingProgress = true
+        viewModelScope.launch {
+            try {
+                if (session.result == null && register(session, dictation).await() && round === session) {
+                    progress.record(session.id, turn, cardKey(list, word), word.source.take(140), null, null, time, list.progressId).await()
+                }
+                if (isLast && round === session) progress.stop(session.id, completed = true).await()
+                if (round === session && session.turn == turn) session.advance(turn, list)
+            } finally { savingProgress = false }
+        }
     }
 
     private companion object { const val STATE = "training_round" }
@@ -81,15 +105,26 @@ internal class TrainingViewModel(
         dictation: Pair<String, String>?,
         now: Long
     ): Boolean {
-        if (round !== session || session.result != null || session.turn != turn || session.reverse != reverse) return false
+        if (savingProgress || round !== session || session.result != null || session.turn != turn || session.reverse != reverse) return false
         val grade = dictation?.let {
             gradeDictation(session.english, session.translation, it.first, it.second)
         }
         val result = grade?.overall ?: gradeAnswer(session.translation, expected)
-        if (!session.submit(turn, result, grade, now)) return false
-        repository.answer(word, result != AnswerStatus.WRONG)
-        register(session, dictation != null)
-        progress.record(session.id, turn, cardKey(list, word), word.source.take(140), result, grade, System.currentTimeMillis())
+        val time = System.currentTimeMillis()
+        savingProgress = true
+        viewModelScope.launch {
+            try {
+                if (register(session, dictation != null).await() && round === session) {
+                    progress.record(session.id, turn, cardKey(list, word), word.source.take(140), result, grade, time, list.progressId).await()
+                }
+                if (round === session && session.reverse == reverse &&
+                    list.words.getOrNull(session.index) === word &&
+                    session.submit(turn, result, grade, maxOf(now, System.currentTimeMillis()))
+                ) {
+                    repository.answer(word, result != AnswerStatus.WRONG)
+                }
+            } finally { savingProgress = false }
+        }
         return true
     }
 }

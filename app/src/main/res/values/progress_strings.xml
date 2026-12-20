@@ -47,4 +47,6 @@
     <string name="progress_read_error">Не удалось загрузить прогресс.</string>
     <string name="progress_write_error">Часть прогресса не удалось сохранить. Словари и тренировка работают отдельно.</string>
     <string name="progress_share_error">Не удалось открыть меню отправки.</string>
+    <string name="progress_clear">Очистить историю</string>
+    <string name="progress_clear_warning">Это удалит историю тренировок, серию дней и статистику ошибок с этого устройства. Словари, веса слов и дневная цель останутся. Ранее сохранённые копии не изменятся.</string>
 </resources>

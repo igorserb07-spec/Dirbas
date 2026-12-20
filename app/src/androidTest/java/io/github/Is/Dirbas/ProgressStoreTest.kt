@@ -12,6 +12,65 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ProgressStoreTest {
+
+    @Test fun legacyDatabaseMigratesWithoutLosingStreakAndRoundTripsHistory() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "progress-test-${java.util.UUID.randomUUID()}.db"
+        val time = System.currentTimeMillis()
+        val day = localDay(time)
+        val old = context.openOrCreateDatabase(name, 0, null)
+        old.use { db ->
+            db.execSQL("CREATE TABLE sessions (id TEXT PRIMARY KEY NOT NULL, started INTEGER NOT NULL, dictation INTEGER NOT NULL, planned INTEGER NOT NULL, state INTEGER NOT NULL DEFAULT 0)")
+            db.execSQL("CREATE TABLE turns (session TEXT NOT NULL, turn INTEGER NOT NULL, day INTEGER NOT NULL, card TEXT NOT NULL, label TEXT NOT NULL, grade TEXT NOT NULL, spelling TEXT, translation TEXT, PRIMARY KEY(session, turn))")
+            db.execSQL("CREATE TABLE mastery (card TEXT PRIMARY KEY NOT NULL, consecutive INTEGER NOT NULL, session TEXT NOT NULL, learned INTEGER)")
+            db.execSQL("CREATE TABLE diagnostics (key TEXT PRIMARY KEY NOT NULL, count INTEGER NOT NULL)")
+            db.execSQL("INSERT INTO sessions VALUES ('old',?,0,1,1)", arrayOf(time))
+            db.execSQL("INSERT INTO turns VALUES ('old',0,?,'legacy','leaf','CORRECT',NULL,NULL)", arrayOf(day))
+            db.execSQL("INSERT INTO mastery VALUES ('legacy',3,'old',?)", arrayOf(day))
+            db.version = 1
+        }
+        val store = ProgressStore(context, name)
+        val target = ProgressStore(context, null)
+        try {
+            val migrated = store.snapshot(ProgressPeriod.WEEK, day, 1)
+            assertEquals(1, migrated.streak)
+            assertEquals(1, migrated.learned)
+            assertEquals(1, migrated.sessionsFinished)
+            val archive = store.exportHistory()
+            assertTrue(runCatching { target.validateHistory(archive + " x") }.isFailure)
+            target.importHistory(archive)
+            target.importHistory(archive)
+            assertEquals(migrated, target.snapshot(ProgressPeriod.WEEK, day, 1))
+        } finally {
+            store.close()
+            target.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test fun deletionHidesLabelsButRetainsAggregateHistory() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = ProgressStore(context, null)
+        val list = WordList(5, "old")
+        val word = Word("private", "перевод")
+        val time = System.currentTimeMillis()
+        val day = localDay(time)
+        try {
+            val key = cardKey(list, word)
+            repeat(3) { i -> assertTrue(store.record("s", i, key, word.source, AnswerStatus.WRONG, null, time, list.progressId).await()) }
+            assertEquals("private", store.snapshot(ProgressPeriod.DAY, day, 1).difficult.single().label)
+            store.forgetList(list)
+            assertTrue(store.flush())
+            val after = store.snapshot(ProgressPeriod.DAY, day, 1)
+            assertTrue(after.difficult.isEmpty())
+            assertEquals(3, after.wrong)
+            assertFalse(store.exportHistory().contains("private"))
+            assertNotEquals(key, cardKey(WordList(5, "new"), word))
+            assertTrue(store.clearHistory().await())
+            assertEquals(0, store.snapshot(ProgressPeriod.DAY, day, 1).attempts)
+        } finally { store.close() }
+    }
+
     @Test fun writesAreDeduplicatedAndPeriodsAreCalendarBased() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = ProgressStore(context, null)

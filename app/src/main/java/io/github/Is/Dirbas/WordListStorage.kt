@@ -27,7 +27,8 @@ internal data class StoredList(
     val words: List<StoredWord>,
     val distributionMode: String = "PILE",
     val sourceLang: String = "en",
-    val targetLang: String = "ru"
+    val targetLang: String = "ru",
+    val progressId: String? = null
 )
 
 internal data class StoredLists(val schemaVersion: Int, val lists: List<StoredList>)
@@ -84,6 +85,7 @@ internal object WordListCodec {
 
     private fun JsonReader.lists(): List<StoredList> {
         val ids = hashSetOf<Int>()
+        val progressIds = hashSetOf<String>()
         val result = mutableListOf<StoredList>()
         beginArray()
         while (hasNext()) {
@@ -93,6 +95,7 @@ internal object WordListCodec {
             var mode = "PILE"
             var sourceLang = "en"
             var targetLang = "ru"
+            var progressId: String? = null
             fields {
                 when (it) {
                     "id" -> id = integer()
@@ -107,13 +110,15 @@ internal object WordListCodec {
                     "distributionMode" -> mode = optionalString() ?: "PILE"
                     "sourceLang" -> sourceLang = optionalString() ?: "en"
                     "targetLang" -> targetLang = optionalString() ?: "ru"
+                    "progressId" -> progressId = string().also { require(validProgressId(it)) }
                     else -> unknown()
                 }
             }
             val key = requireNotNull(id)
             require(key > 0 && key < Int.MAX_VALUE && ids.add(key)) { "Invalid or duplicate list ID" }
             require(mode in modes) { "Unknown distribution mode" }
-            result.add(StoredList(key, requireNotNull(name), requireNotNull(words), mode, sourceLang, targetLang))
+            require(progressIds.add(progressId ?: key.toString())) { "Duplicate list progress ID" }
+            result.add(StoredList(key, requireNotNull(name), requireNotNull(words), mode, sourceLang, targetLang, progressId))
         }
         endArray()
         return result
@@ -174,11 +179,14 @@ internal object WordListCodec {
 
     fun encode(lists: List<StoredList>, out: Writer) {
         val ids = hashSetOf<Int>()
+        val progressIds = hashSetOf<String>()
         val json = gson.newJsonWriter(out)
         json.beginObject().name("schemaVersion").value(VERSION.toLong()).name("lists").beginArray()
         for (list in lists) {
             require(list.id > 0 && list.id < Int.MAX_VALUE && ids.add(list.id))
             require(list.distributionMode in modes)
+            require(progressIds.add(list.progressId ?: list.id.toString()))
+            require(list.progressId?.let(::validProgressId) != false)
             json.beginObject().name("id").value(list.id.toLong()).name("name").value(list.name)
                 .name("words").beginArray()
             for (word in list.words) {
@@ -187,10 +195,16 @@ internal object WordListCodec {
                     .name("transcription").value(word.transcription).name("weight").value(word.weight).endObject()
             }
             json.endArray().name("distributionMode").value(list.distributionMode)
-                .name("sourceLang").value(list.sourceLang).name("targetLang").value(list.targetLang).endObject()
+                .name("sourceLang").value(list.sourceLang).name("targetLang").value(list.targetLang)
+            list.progressId?.let { json.name("progressId").value(it) }
+            json.endObject()
         }
         json.endArray().endObject()
     }
+
+    private fun validProgressId(value: String): Boolean =
+        (value.toIntOrNull()?.let { it > 0 && it < Int.MAX_VALUE && it.toString() == value } == true) ||
+            runCatching { java.util.UUID.fromString(value).toString() == value }.getOrDefault(false)
 
     private fun JsonReader.optionalString(): String? =
         if (peek() == JsonToken.NULL) { nextNull(); null } else string()

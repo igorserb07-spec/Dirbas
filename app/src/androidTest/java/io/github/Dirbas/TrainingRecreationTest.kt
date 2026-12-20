@@ -37,12 +37,14 @@ class TrainingRecreationTest {
             recreate()
             compose.onNodeWithText("wrong").assertExists()
             compose.onNodeWithText("Проверить").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Правильный ответ: вода").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Правильный ответ: вода").assertExists()
             recreate()
             compose.onNodeWithText("Правильный ответ: вода").assertExists()
             compose.onNodeWithText("Проверить").assertIsNotEnabled()
             compose.runOnIdle { assertEquals(1.4, list.words.single().weight, 0.001) }
             compose.onNodeWithText("Следующее слово").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Тренировка завершена!").fetchSemanticsNodes().isNotEmpty() }
             recreate()
             compose.onNodeWithText("Тренировка завершена!").assertExists()
         } finally {

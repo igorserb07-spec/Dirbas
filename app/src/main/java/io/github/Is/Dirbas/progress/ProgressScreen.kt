@@ -32,6 +32,8 @@ internal fun ProgressScreen(store: ProgressStore, goal: Int, onGoal: (Int) -> Un
     var preview by rememberSaveable { mutableStateOf<Array<String>?>(null) }
     var diagnostic by rememberSaveable { mutableStateOf<String?>(null) }
     var goalDialog by rememberSaveable { mutableStateOf(false) }
+    var clearDialog by rememberSaveable { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -126,6 +128,7 @@ internal fun ProgressScreen(store: ProgressStore, goal: Int, onGoal: (Int) -> Un
                 val report = stringResource(R.string.progress_diag_content, versionName,
                     current.sessionsStarted, current.sessionsFinished, current.dictationsStarted, current.importErrors)
                 TextButton(onClick = { diagnostic = report }) { Text(stringResource(R.string.progress_share_diag)) }
+                TextButton(onClick = { clearDialog = true }, enabled = !clearing) { Text(stringResource(R.string.progress_clear)) }
                 Text(stringResource(R.string.progress_local), style = MaterialTheme.typography.bodySmall)
             }
             item { Text(stringResource(R.string.progress_history), style = MaterialTheme.typography.titleLarge) }
@@ -145,6 +148,25 @@ internal fun ProgressScreen(store: ProgressStore, goal: Int, onGoal: (Int) -> Un
             }
         }
     }
+    if (clearDialog) AlertDialog(
+        onDismissRequest = { if (!clearing) clearDialog = false },
+        title = { Text(stringResource(R.string.progress_clear)) },
+        text = { Text(stringResource(R.string.progress_clear_warning)) },
+        confirmButton = {
+            TextButton(enabled = !clearing, onClick = {
+                clearing = true
+                scope.launch {
+                    try {
+                        if (store.clearHistory().await()) clearDialog = false
+                        else Toast.makeText(context, R.string.progress_write_error, Toast.LENGTH_LONG).show()
+                    } finally { clearing = false }
+                }
+            }) { Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = {
+            TextButton(enabled = !clearing, onClick = { clearDialog = false }) { Text(stringResource(R.string.common_cancel)) }
+        }
+    )
     if (goalDialog) AlertDialog(
         onDismissRequest = { goalDialog = false },
         title = { Text(stringResource(R.string.progress_goal)) },

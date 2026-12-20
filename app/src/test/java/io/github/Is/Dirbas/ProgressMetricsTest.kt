@@ -33,9 +33,11 @@ class ProgressMetricsTest {
     }
     @Test fun keysIgnoreTranscriptionAndWeightButDistinguishListAndTranslation() {
         val word = Word("lead", "вести")
-        assertEquals(cardKey(WordList(1, "X"), word), cardKey(WordList(1, "Y"), word.copy(transcription = "liːd", weight = 3.0)))
-        assertNotEquals(cardKey(WordList(2, "X"), word), cardKey(WordList(1, "X"), word))
-        assertNotEquals(cardKey(WordList(1, "X"), word.copy(translation = "свинец")), cardKey(WordList(1, "X"), word))
+        val original = WordList(1, "X")
+        val renamedAndRestored = WordList(2, "Y", progressId = original.progressId)
+        assertEquals(cardKey(original, word), cardKey(renamedAndRestored, word.copy(transcription = "liːd", weight = 3.0)))
+        assertNotEquals(cardKey(original, word), cardKey(WordList(1, "Fresh list"), word))
+        assertNotEquals(cardKey(original, word.copy(translation = "свинец")), cardKey(original, word))
     }
     @Test fun oneTimeReportPreservesCountsAcrossRestoreAndRejectsDuplicateTurns() {
         val list = WordList(1, "Test", mutableStateListOf(Word("a", "а"), Word("b", "б"), Word("c", "в")),

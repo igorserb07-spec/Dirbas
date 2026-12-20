@@ -7,6 +7,8 @@ import io.github.Is.Dirbas.R
 
 import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.activity.compose.BackHandler
@@ -59,17 +61,42 @@ internal fun WordDetailScreen(
     val selection = remember(model, list) { model.selectionFor(list) }
 
     DisposableEffect(list) { onDispose { model.flush() } }
-    var showAddDialog by remember { mutableStateOf(false) }
-    var editingWord by remember { mutableStateOf<Word?>(null) }
+    var showAddDialog by rememberSaveable(list.id) { mutableStateOf(false) }
+    var editingIndex by rememberSaveable(list.id) { mutableIntStateOf(-1) }
+    var editingIdentity by rememberSaveable(list.id) { mutableIntStateOf(0) }
+    fun dismissEditor() { editingIndex = -1 }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var searchOpen by rememberSaveable(list.id) { mutableStateOf(false) }
     var query by rememberSaveable(list.id) { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<Set<Word>?>(null) }
     var transferCopy by rememberSaveable(list.id) { mutableStateOf<Boolean?>(null) }
     val words = list.words.toList()
-    val visible = remember(words, query) { matchingWordIndices(words, query) }
-    val visibleWords = remember(words, visible) { visible.map(words::get) }
-    val visibleSet = remember(visibleWords) { visibleWords.toHashSet() }
+    val currentEdit = words.getOrNull(editingIndex)?.takeIf { System.identityHashCode(it) == editingIdentity }
+    LaunchedEffect(editingIndex, currentEdit) {
+        if (editingIndex >= 0 && currentEdit == null) dismissEditor()
+    }
+    val term = query.trim()
+    val match by produceState<WordSearchResult?>(null, words, term) {
+        if (term.isNotEmpty()) {
+            delay(150)
+            value = withContext(Dispatchers.Default) {
+                val indices = words.indices.filter { index ->
+                    ensureActive()
+                    val word = words[index]
+                    word.source.contains(term, ignoreCase = true) || word.translation.contains(term, ignoreCase = true)
+                }
+                WordSearchResult(words, term, indices)
+            }
+        }
+    }
+    val currentMatch = match?.takeIf { it.words == words && it.term == term }
+    val searchPending = term.isNotEmpty() && currentMatch == null
+    val allIndices = remember(words) { words.indices.toList() }
+    val visible = if (term.isEmpty()) allIndices else currentMatch?.indices.orEmpty()
+    val visibleWords = remember(words, visible) { if (term.isEmpty()) words else visible.map(words::get) }
+    val visibleSet = remember(visibleWords, selection.active, term) {
+        if (selection.active && term.isNotEmpty()) visibleWords.toHashSet() else emptySet()
+    }
     val focus = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
     fun closeSearch() {
@@ -159,9 +186,10 @@ internal fun WordDetailScreen(
                 )
                 LaunchedEffect(searchFocus) { searchFocus.requestFocus() }
             }
-            if (query.isNotBlank()) Text(stringResource(R.string.batch_matches, visible.size, words.size))
+            if (searchPending) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else if (term.isNotEmpty()) Text(stringResource(R.string.batch_matches, visible.size, words.size))
             else if (!selection.active) Text(stringResource(R.string.list_word_limit, words.size, MAX_WORDS_PER_LIST), fontSize = 16.sp)
-            if (selection.active && query.isNotBlank()) {
+            if (selection.active && term.isNotEmpty() && !searchPending) {
                 val hidden = selection.snapshot().count { it !in visibleSet }
                 if (hidden > 0) Text(stringResource(R.string.batch_hidden, hidden), style = MaterialTheme.typography.bodySmall)
             }
@@ -173,7 +201,7 @@ internal fun WordDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(bottom = if (selection.active) 8.dp else 88.dp)
                 ) {
-                    if (query.isNotBlank() && visible.isEmpty()) item {
+                    if (term.isNotEmpty() && !searchPending && visible.isEmpty()) item {
                         Text(stringResource(R.string.batch_no_matches), modifier = Modifier.padding(vertical = 12.dp))
                     }
                     items(visible.size, key = { visible[it] }) { row ->
@@ -184,7 +212,7 @@ internal fun WordDetailScreen(
                         val interaction = if (selection.active) Modifier.toggleable(
                             value = checked, role = Role.Checkbox, onValueChange = { selection.toggle(word) }
                         ) else Modifier.combinedClickable(
-                            onClick = { editingWord = word },
+                            onClick = { editingIdentity = System.identityHashCode(word); editingIndex = index },
                             onLongClickLabel = selectLabel,
                             onLongClick = { focus.clearFocus(); selection.begin(word) }
                         )
@@ -224,7 +252,7 @@ internal fun WordDetailScreen(
             Spacer(Modifier.height(12.dp))
             if (selection.active) {
                 WordActions(
-                    canSelectAll = visibleWords.any { !selection.selected(it) },
+                    canSelectAll = !searchPending && visibleWords.any { !selection.selected(it) },
                     canAct = selection.count > 0,
                     onSelectAll = { focus.clearFocus(); selection.selectAll(visibleWords) },
                     onCopy = { focus.clearFocus(); transferCopy = true },
@@ -324,7 +352,7 @@ internal fun WordDetailScreen(
         )
     }
 
-    editingWord?.let { current ->
+    currentEdit?.let { current ->
         WordFormDialog(
             title = stringResource(R.string.word_edit),
             confirmLabel = stringResource(R.string.common_save),
@@ -333,9 +361,9 @@ internal fun WordDetailScreen(
             initialRussian = current.translation,
             onConfirm = { english, transcription, russian ->
                 model.edit(list, current, current.copy(source = english.trim(), translation = russian.trim(), transcription = transcription.trim()))
-                editingWord = null
+                dismissEditor()
             },
-            onDismiss = { editingWord = null }
+            onDismiss = { dismissEditor() }
         )
     }
 
@@ -354,6 +382,8 @@ internal fun WordDetailScreen(
     }
 }
 
+private data class WordSearchResult(val words: List<Word>, val term: String, val indices: List<Int>)
+
 @Composable
 private fun WordFormDialog(
     title: String,
@@ -365,9 +395,9 @@ private fun WordFormDialog(
     onConfirm: (english: String, transcription: String, russian: String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var english by remember { mutableStateOf(initialEnglish) }
-    var transcription by remember { mutableStateOf(initialTranscription) }
-    var russian by remember { mutableStateOf(initialRussian) }
+    var english by rememberSaveable { mutableStateOf(initialEnglish) }
+    var transcription by rememberSaveable { mutableStateOf(initialTranscription) }
+    var russian by rememberSaveable { mutableStateOf(initialRussian) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

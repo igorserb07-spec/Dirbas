@@ -125,5 +125,5 @@ internal fun WordList.trainingKey(dictation: Boolean): String {
         hash = hash * 31 + word.translation.hashCode()
         hash = hash * 31 + word.transcription.orEmpty().hashCode()
     }
-    return "$id/$sourceLang/$targetLang/$distributionMode/$dictation/${words.size}/$hash"
+    return "$progressId/$sourceLang/$targetLang/$distributionMode/$dictation/${words.size}/$hash"
 }
