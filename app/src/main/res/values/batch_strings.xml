@@ -1,7 +1,5 @@
 <resources>
-    <string name="list_actions">Действия со списком «%1$s»</string>
-    <string name="list_select_training">Выбрать для тренировки</string>
-    <string name="list_unselect_training">Снять выбор для тренировки</string>
+    <string name="list_training_checkbox">Для тренировки: %1$s</string>
     <string name="batch_choose">Выбрать карточки</string>
     <string name="batch_exit">Выйти из выделения</string>
     <string name="batch_selected">Выбрано: %1$d</string>

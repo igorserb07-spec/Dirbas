@@ -22,7 +22,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,6 +94,7 @@ internal fun ListsOverview(
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 88.dp)) {
                     itemsIndexed(lists, key = { _, list -> list.id }) { _, list ->
                         val isSelected = list.id == selectedListId
+                        val trainingSelectionLabel = stringResource(R.string.list_training_checkbox, list.name)
                         Card(
                             modifier = Modifier.fillMaxWidth().clickable { onOpen(list.id) },
                             colors = CardDefaults.cardColors(
@@ -99,6 +102,13 @@ internal fun ListsOverview(
                             )
                         ) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { checked -> onToggleSelect(if (checked) list.id else null) },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = trainingSelectionLabel
+                                    }
+                                )
                                 Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                                     Text(list.name, fontSize = 18.sp)
                                     Text(stringResource(R.string.list_size, list.words.size), fontSize = 13.sp)
@@ -112,19 +122,11 @@ internal fun ListsOverview(
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                                     }
                                 }
-                                var menu by remember { mutableStateOf(false) }
-                                Box {
-                                    IconButton(onClick = { menu = true }) {
-                                        Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.list_actions, list.name))
-                                    }
-                                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(if (isSelected) R.string.list_unselect_training else R.string.list_select_training)) },
-                                            onClick = { menu = false; onToggleSelect(if (isSelected) null else list.id) }
-                                        )
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.distribution_title)) },
-                                            onClick = { menu = false; onOpenProbability(list.id) })
-                                    }
+                                IconButton(onClick = { onOpenProbability(list.id) }) {
+                                    Icon(
+                                        Icons.Default.Build,
+                                        contentDescription = stringResource(R.string.distribution_title)
+                                    )
                                 }
                             }
                         }
