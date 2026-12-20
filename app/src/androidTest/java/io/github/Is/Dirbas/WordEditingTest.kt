@@ -12,6 +12,43 @@ import org.junit.Test
 class WordEditingTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun searchStartsCollapsedAndAddDoesNotCoverListActions() {
+        val list = WordList(1, "Compact list", mutableStateListOf(Word("apple", "яблоко"), Word("tree", "дерево")))
+        val repository = object : ListRepository by WordListRepository {
+            override val lists = listOf(list)
+            override fun flush() {}
+        }
+        val model = ListsViewModel(repository)
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        compose.setContent { MaterialTheme { io.github.Is.Dirbas.ui.lists.WordDetailScreen(model, list, {}, {}) } }
+
+        val searchBox = compose.onNodeWithText(context.getString(R.string.batch_search_hint))
+        searchBox.assertDoesNotExist()
+        val add = compose.onNodeWithContentDescription(context.getString(R.string.word_add)).assertIsDisplayed()
+        val export = compose.onNodeWithText(context.getString(R.string.list_export)).assertIsDisplayed()
+        val delete = compose.onNodeWithText(context.getString(R.string.list_delete)).assertIsDisplayed()
+        val addBottom = add.fetchSemanticsNode().boundsInRoot.bottom
+        org.junit.Assert.assertTrue(addBottom <= export.fetchSemanticsNode().boundsInRoot.top)
+        org.junit.Assert.assertTrue(addBottom <= delete.fetchSemanticsNode().boundsInRoot.top)
+        delete.performTouchInput { click() }
+        compose.onNodeWithText(context.getString(R.string.list_delete_title)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.common_cancel)).performClick()
+        add.performTouchInput { click() }
+        compose.onNodeWithText(context.getString(R.string.word_new)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.common_cancel)).performClick()
+
+        compose.onNodeWithContentDescription(context.getString(R.string.batch_search)).performClick()
+        searchBox.assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and isFocused()).performTextInput("яблоко")
+        compose.onNodeWithText("apple", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("tree", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription(context.getString(R.string.batch_search_close)).performClick()
+        searchBox.assertDoesNotExist()
+        compose.onNodeWithText("tree", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("tree", substring = true).performTouchInput { longClick() }
+        compose.onNodeWithText(context.getString(R.string.batch_selected, 1)).assertIsDisplayed()
+    }
+
     @Test fun singleDeleteDoesNotPromptAndBulkDeleteConfirmsThenAllowsUndo() {
         val a = Word("apple", "яблоко")
         val b = Word("tree", "дерево")

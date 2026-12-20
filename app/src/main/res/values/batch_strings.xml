@@ -3,8 +3,9 @@
     <string name="batch_choose">Выбрать карточки</string>
     <string name="batch_exit">Выйти из выделения</string>
     <string name="batch_selected">Выбрано: %1$d</string>
-    <string name="batch_search">Поиск по слову и переводу</string>
-    <string name="batch_clear_search">Сбросить</string>
+    <string name="batch_search">Поиск</string>
+    <string name="batch_search_hint">Слово или перевод</string>
+    <string name="batch_search_close">Закрыть поиск</string>
     <string name="batch_matches">Найдено: %1$d из %2$d</string>
     <string name="batch_no_matches">Ничего не найдено</string>
     <string name="batch_hidden">Скрыто поиском из выбранных: %1$d</string>

@@ -19,7 +19,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
@@ -53,13 +57,12 @@ internal fun WordDetailScreen(
     onDeleted: () -> Unit
 ) {
     val selection = remember(model, list) { model.selectionFor(list) }
-    fun exit() { if (selection.active) selection.clear() else onBack() }
-    BackHandler { exit() }
 
     DisposableEffect(list) { onDispose { model.flush() } }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingWord by remember { mutableStateOf<Word?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var searchOpen by rememberSaveable(list.id) { mutableStateOf(false) }
     var query by rememberSaveable(list.id) { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<Set<Word>?>(null) }
     var transferCopy by rememberSaveable(list.id) { mutableStateOf<Boolean?>(null) }
@@ -68,6 +71,20 @@ internal fun WordDetailScreen(
     val visibleWords = remember(words, visible) { visible.map(words::get) }
     val visibleSet = remember(visibleWords) { visibleWords.toHashSet() }
     val focus = LocalFocusManager.current
+    val searchFocus = remember { FocusRequester() }
+    fun closeSearch() {
+        focus.clearFocus()
+        query = ""
+        searchOpen = false
+    }
+    fun exit() {
+        when {
+            selection.active -> selection.clear()
+            searchOpen -> closeSearch()
+            else -> onBack()
+        }
+    }
+    BackHandler { exit() }
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -111,10 +128,11 @@ internal fun WordDetailScreen(
                     stringResource(if (selection.active) R.string.batch_exit else R.string.common_back)) }
                 Text(if (selection.active) stringResource(R.string.batch_selected, selection.count) else stringResource(R.string.list_words),
                     fontSize = 22.sp, modifier = Modifier.weight(1f))
-                if (!selection.active) {
-                    TextButton(onClick = { focus.clearFocus(); selection.begin() }, enabled = words.isNotEmpty()) {
-                        Text(stringResource(R.string.batch_choose))
-                    }
+                IconButton(onClick = { if (searchOpen) closeSearch() else searchOpen = true }) {
+                    Icon(
+                        if (searchOpen) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription = stringResource(if (searchOpen) R.string.batch_search_close else R.string.batch_search)
+                    )
                 }
             }
 
@@ -127,16 +145,20 @@ internal fun WordDetailScreen(
             )
 
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true,
-                label = { Text(stringResource(R.string.batch_search)) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                trailingIcon = {
-                    if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text(stringResource(R.string.batch_clear_search)) }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (searchOpen) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = {
+                        Text(stringResource(R.string.batch_search_hint), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocus)
+                )
+                LaunchedEffect(searchFocus) { searchFocus.requestFocus() }
+            }
             if (query.isNotBlank()) Text(stringResource(R.string.batch_matches, visible.size, words.size))
             else if (!selection.active) Text(stringResource(R.string.list_word_limit, words.size, MAX_WORDS_PER_LIST), fontSize = 16.sp)
             if (selection.active && query.isNotBlank()) {
@@ -145,50 +167,57 @@ internal fun WordDetailScreen(
             }
             Spacer(Modifier.height(6.dp))
 
-            // Здесь мы больше НЕ ИСПОЛЬЗУЕМ refreshKey. SnapshotStateList сам обновит UI.
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(bottom = if (selection.active) 8.dp else 88.dp)
-            ) {
-                if (query.isNotBlank() && visible.isEmpty()) item {
-                    Text(stringResource(R.string.batch_no_matches), modifier = Modifier.padding(vertical = 12.dp))
-                }
-                items(visible.size, key = { visible[it] }) { row ->
-                    val index = visible[row]
-                    val word = words[index]
-                    val checked = selection.selected(word)
-                    val selectLabel = stringResource(R.string.batch_choose)
-                    val interaction = if (selection.active) Modifier.toggleable(
-                        value = checked, role = Role.Checkbox, onValueChange = { selection.toggle(word) }
-                    ) else Modifier.combinedClickable(
-                        onClick = { editingWord = word },
-                        onLongClickLabel = selectLabel,
-                        onLongClick = { focus.clearFocus(); selection.begin(word) }
-                    )
-                    Card(
-                        modifier = Modifier.fillMaxWidth().then(interaction),
-                        colors = CardDefaults.cardColors(containerColor = wordStatusContainerColor(word.weight))
-                    ) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (selection.active) {
-                                Icon(if (checked) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                                    contentDescription = null, modifier = Modifier.padding(end = 10.dp),
-                                    tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            val transcriptionPart = if (!word.transcription.isNullOrBlank()) " [${word.transcription}]" else ""
-                            Text(
-                                text = "${index + 1}. ${word.source}$transcriptionPart — ${word.translation}",
-                                fontSize = 15.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (!selection.active) IconButton(onClick = { deleteCards(setOf(word)) }) {
-                                Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.common_delete))
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(bottom = if (selection.active) 8.dp else 88.dp)
+                ) {
+                    if (query.isNotBlank() && visible.isEmpty()) item {
+                        Text(stringResource(R.string.batch_no_matches), modifier = Modifier.padding(vertical = 12.dp))
+                    }
+                    items(visible.size, key = { visible[it] }) { row ->
+                        val index = visible[row]
+                        val word = words[index]
+                        val checked = selection.selected(word)
+                        val selectLabel = stringResource(R.string.batch_choose)
+                        val interaction = if (selection.active) Modifier.toggleable(
+                            value = checked, role = Role.Checkbox, onValueChange = { selection.toggle(word) }
+                        ) else Modifier.combinedClickable(
+                            onClick = { editingWord = word },
+                            onLongClickLabel = selectLabel,
+                            onLongClick = { focus.clearFocus(); selection.begin(word) }
+                        )
+                        Card(
+                            modifier = Modifier.fillMaxWidth().then(interaction),
+                            colors = CardDefaults.cardColors(containerColor = wordStatusContainerColor(word.weight))
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (selection.active) {
+                                    Icon(if (checked) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null, modifier = Modifier.padding(end = 10.dp),
+                                        tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                val transcriptionPart = if (!word.transcription.isNullOrBlank()) " [${word.transcription}]" else ""
+                                Text(
+                                    text = "${index + 1}. ${word.source}$transcriptionPart — ${word.translation}",
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (!selection.active) IconButton(onClick = { deleteCards(setOf(word)) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.common_delete))
+                                }
                             }
                         }
                     }
+                }
+                if (!selection.active) FloatingActionButton(
+                    onClick = { showAddDialog = true },
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = stringResource(R.string.word_add))
                 }
             }
 
@@ -241,9 +270,6 @@ internal fun WordDetailScreen(
             }
         }
 
-        if (!selection.active) FloatingActionButton(onClick = { showAddDialog = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-            Icon(Icons.Default.Add, contentDescription = stringResource(R.string.word_add))
-        }
     }
 
     pendingDelete?.let { picked ->

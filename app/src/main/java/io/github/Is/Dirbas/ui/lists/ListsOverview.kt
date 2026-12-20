@@ -112,15 +112,6 @@ internal fun ListsOverview(
                                 Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                                     Text(list.name, fontSize = 18.sp)
                                     Text(stringResource(R.string.list_size, list.words.size), fontSize = 13.sp)
-                                    if (isSelected) Surface(
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        shape = MaterialTheme.shapes.small,
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    ) {
-                                        Text(stringResource(R.string.list_selected), fontSize = 12.sp,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
-                                    }
                                 }
                                 IconButton(onClick = { onOpenProbability(list.id) }) {
                                     Icon(
