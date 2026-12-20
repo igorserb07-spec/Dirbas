@@ -66,6 +66,10 @@ class WordEditingTest {
         compose.onNodeWithContentDescription(context.getString(R.string.batch_search)).performClick()
         searchBox.assertIsDisplayed()
         compose.onNode(hasSetTextAction() and isFocused()).performTextInput("яблоко")
+        val resultCount = context.getString(R.string.batch_matches, 1, 2)
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(resultCount).fetchSemanticsNodes().size == 1
+        }
         compose.onNodeWithText("apple", substring = true).assertIsDisplayed()
         compose.onNodeWithText("tree", substring = true).assertDoesNotExist()
         compose.onNodeWithContentDescription(context.getString(R.string.batch_search_close)).performClick()
